@@ -76,7 +76,7 @@ def new_config(path, values):
 def configure(args):
     supplied = {
         "LAB_CLUSTER_USER": args.cluster_user, "LAB_MAINTAINER": args.maintainer,
-        "LAB_NAMESPACE": args.namespace, "LAB_POD": args.pod, "LAB_CONTAINER": args.container,
+        "LAB_SSH_HOST": args.ssh_host, "LAB_NAMESPACE": args.namespace, "LAB_POD": args.pod, "LAB_CONTAINER": args.container,
         "LAB_WORK_ROOT": args.work_root, "LAB_RESULTS_ROOT": args.results_root,
         "LAB_SCRATCH": args.scratch, "LAB_KUBE_CONTEXT": args.context,
     }
@@ -174,6 +174,7 @@ def main():
     parser.add_argument("--work-root", default="")
     parser.add_argument("--results-root", default="")
     parser.add_argument("--scratch", default="")
+    parser.add_argument("--ssh-host", default="", help="SSH alias for a personal login to the selected Pod")
     parser.add_argument("--pod", default="")
     parser.add_argument("--container", default="")
     parser.add_argument("--context", default="")

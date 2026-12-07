@@ -9,6 +9,8 @@ description: "共享版 med.thu bulk ATAC-seq 流程：使用维护者只读代�
 
 > 路径约定：下面用 `$SKROOT` 表示 skill 安装根。DSH 是 `$HOME/.dsh/skills`，Codex 是 `$HOME/.codex/skills`。
 
+平台 Pod 在配置中设置 `LAB_SSH_HOST`，使用本人 SSH 登录。环境路径为 `/home/machicheng/.conda/envs`。
+
 ## 使用前
 
 ```bash

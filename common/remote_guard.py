@@ -89,8 +89,8 @@ def read_only(path, mounts):
     return path
 
 
-def check_input_tree(source, mounts):
-    read_only(source, mounts)
+def check_input_tree(source, mounts, check=None):
+    (check or read_only)(source, mounts)
 
     def fail(error):
         raise error
@@ -128,7 +128,7 @@ def checked_tree(root, allowed, readonly_inputs, uid):
                     f"writable tree contains a special file or a hard link: {path}")
 
 
-def hashes(code, files, mounts, env):
+def hashes(code, files, mounts, env, shared_path):
     head = subprocess.run(
         ["/usr/bin/git", "--no-optional-locks", "-c", f"safe.directory={code}",
          "-C", str(code), "rev-parse", "HEAD"], env=env,
@@ -136,7 +136,7 @@ def hashes(code, files, mounts, env):
     )
     checksums = {}
     for name in files:
-        path = read_only(code / name, mounts)
+        path = shared_path(code / name, mounts)
         require(under(path, code) and path.is_file(), f"invalid pipeline source file: {name}")
         sha256 = hashlib.sha256()
         with path.open("rb") as file:
@@ -178,12 +178,42 @@ def exec_shell(script, env):
     os.execve(args[0], args, env)
 
 
+def ssh_identity(user, home, pod):
+    import ctypes
+    uid, gid = os.getuid(), os.getgid()
+    require(os.uname().nodename == pod, "SSH reached a different Pod; check the port forward")
+    require(uid == os.geteuid() > 0 and gid == os.getegid() > 0 and 0 not in os.getgroups(),
+            "SSH requires a non-root account")
+    account = pwd.getpwuid(uid)
+    require(account.pw_name == user and account.pw_dir == str(home) and account.pw_gid == gid,
+            "SSH account does not match authenticated user")
+    # PR_SET_NO_NEW_PRIVS is inherited by child processes.
+    require(ctypes.CDLL(None).prctl(38, 1, 0, 0, 0) == 0, "cannot disable privilege escalation")
+    status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines())
+    require(status["NoNewPrivs"].strip() == "1" and
+            all(int(status[key], 16) == 0 for key in ("CapEff", "CapPrm", "CapAmb", "CapInh")),
+            "unexpected SSH process capabilities")
+    return uid, gid
+
+
+def readable(path, mounts):
+    path = path.resolve(strict=True)
+    require(os.access(path, os.R_OK | (os.X_OK if path.is_dir() else 0)), f"cannot read {path}")
+    return path
+
+
 def main(request):
     cfg = request["cfg"]
-    user, uid, gid = cfg["LAB_CLUSTER_USER"], request["uid"], request["gid"]
+    user = cfg["LAB_CLUSTER_USER"]
     home = Path(cfg["LAB_HOME"])
     mode = request["mode"]
-    verify_identity(user, home, uid, gid, require_passwd=mode != "gpu")
+    shared_path = read_only
+    if request.get("ssh_pod") and mode != "gpu":
+        uid, gid = ssh_identity(user, home, request["ssh_pod"])
+        shared_path = readable
+    else:
+        uid, gid = request["uid"], request["gid"]
+        verify_identity(user, home, uid, gid, require_passwd=mode != "gpu")
     os.umask(0o077)
     write_dir = partial(write_directory, uid=uid, private_tmp=request.get("private_tmp", False))
     write_dir(home)
@@ -200,25 +230,28 @@ def main(request):
         if key == "LAB_NEXTFLOW":
             tool_dir = tool_dir.parent
         if tool_dir.exists() and mode != "gpu":
-            read_only(tool_dir, mount_info)
+            shared_path(tool_dir, mount_info)
     if mode in {"check", "shell"}:
         shared = [Path(cfg[key]) for key in ("LAB_CODE_RNA", "LAB_CODE_CUT", "LAB_CODE_ATAC",
                                            "LAB_CONDA_ROOT", "LAB_REFERENCE", "LAB_NEXTFLOW")]
         for path in shared:
             if mode == "check" or path.exists() or path.is_symlink():
-                read_only(path, mount_info)
+                shared_path(path, mount_info)
         for path in (work, results, scratch):
             write_dir(path, missing_ok=True)
         if mode == "check":
             for key, exe in (("LAB_UPSTREAM_ENV", "STAR"), ("LAB_DOWNSTREAM_ENV", "Rscript"),
                              ("LAB_CHIPSEQ_ENV", "bowtie2")):
-                path = read_only(Path(cfg[key]) / "bin" / exe, mount_info)
+                path = shared_path(Path(cfg[key]) / "bin" / exe, mount_info)
                 require(os.access(path, os.X_OK), f"cannot execute {path}")
             require(os.access(cfg["LAB_NEXTFLOW"], os.X_OK), f"cannot execute {cfg['LAB_NEXTFLOW']}")
             for bundle in ("hg38", "mm39"):
-                read_only(Path(cfg["LAB_REFERENCE"]) / "CUTnRUN" / f"{bundle}_20261102_v1/reference_bundle.json",
+                shared_path(Path(cfg["LAB_REFERENCE"]) / "CUTnRUN" / f"{bundle}_20261102_v1/reference_bundle.json",
                           mount_info)
-            write_dir(Path("/tmp") / user / "nextflow", missing_ok=True)
+            if not request.get("ssh_pod"):
+                write_dir(Path("/tmp") / user / "nextflow", missing_ok=True)
+            else:
+                print("SSH login verified. Shared paths checked for readability only.", file=sys.stderr)
             print("REMOTE_ENV_READY")
             return
         runtime = scratch / "shell"
@@ -256,17 +289,17 @@ def main(request):
                 env[name] = os.environ[name]
         exec_shell(request["script"], env)
 
-    code = read_only(Path(request["code"]), mount_info)
+    code = shared_path(Path(request["code"]), mount_info)
     env = environment(cfg, scratch / "probe")
     env["GIT_OPTIONAL_LOCKS"] = "0"
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["GIT_CONFIG_GLOBAL"] = "/dev/null"
-    current = hashes(code, request["files"], mount_info, env)
+    current = hashes(code, request["files"], mount_info, env, shared_path)
     if mode == "hashes":
         print(json.dumps(current))
         return
     require(current == request["expected"], "pipeline changed during this operation")
-    script = read_only(code / request["argv"][0], mount_info)
+    script = shared_path(code / request["argv"][0], mount_info)
     require(script.is_file() and under(script, code), "entrypoint must be within the read-only pipeline")
     command = ["/bin/bash", "--noprofile", "--norc", str(script), *request["argv"][1:]]
     if mode == "help":
@@ -280,7 +313,7 @@ def main(request):
         "atac": ("LAB_CHIPSEQ_ENV",),
     }
     for key in ("LAB_CONDA_ROOT", "LAB_REFERENCE", "LAB_NEXTFLOW", *environments[request["pipeline"]]):
-        read_only(Path(cfg[key]), mount_info)
+        shared_path(Path(cfg[key]), mount_info)
     launch = Path(request["launch"])
     digest = hashlib.sha256(request["output"].encode()).hexdigest()[:20]
     runtime = scratch / request["pipeline"] / digest
@@ -304,14 +337,14 @@ def main(request):
                 permitted.append(Path("/mnt/data1/lanPublic/input").resolve())
             require(any(under(source, root) for root in permitted), f"input is outside approved read paths: {source}")
             if kind != "fastq":
-                read_only(source, mount_info)
+                shared_path(source, mount_info)
         if kind == "fastq":
-            check_input_tree(source, mount_info)
+            check_input_tree(source, mount_info, shared_path)
         require(source.is_dir() if kind == "fastq" else source.is_file(), f"invalid {kind} input: {source}")
         require(os.access(source, os.R_OK), f"cannot read input: {source}")
         readers.append(source)
     # Check scopes before the first mkdir. Links to the declared inputs are allowed
-    # for Nextflow staging. The shared source itself is protected by its mount.
+    # for Nextflow staging. SSH mode relies on storage permissions for immutability.
     roots = list(dict.fromkeys(mutable + caches))
     for root in roots:
         write_dir(root, missing_ok=True)

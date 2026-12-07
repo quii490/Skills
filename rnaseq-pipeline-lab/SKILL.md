@@ -5,7 +5,7 @@ description: "共享版 med.thu bulk RNA-seq 流程：使用维护者只读的�
 
 # RNA-seq pipeline (shared)
 
-代码/环境是维护者的，**只读**；你的输出只能写自己的目录。
+默认共享代码、参考和环境位于 `/home/machicheng`（Conda 为 `/home/machicheng/.conda/envs`）。平台 Pod 设置 `LAB_SSH_HOST` 后用本人账号登录。代码/环境是维护者的，**只读**；你的输出只能写自己的目录。
 
 > 路径约定：下面用 `$SKROOT` 表示 skill 安装根。DSH 是 `$HOME/.dsh/skills`，Codex 是 `$HOME/.codex/skills`。
 

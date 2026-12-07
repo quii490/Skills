@@ -10,6 +10,50 @@
 | [atacseq-pipeline-lab](atacseq-pipeline-lab/SKILL.md) | Bulk ATAC-seq 上游、可及性与核小体分析 |
 | [med-gpu-job-lab](med-gpu-job-lab/SKILL.md) | 在本人 namespace 提交非特权 CPU/GPU Job |
 
+## 使用平台默认 Pod 和 machicheng 的共享环境
+
+成员使用自己的 kubeconfig、SSH 密钥和集群账号。创建 Pod 时请挂载本人 home，并由维护者授权挂载下列共享路径，保留原绝对路径，优先使用只读挂载。仅安装 Skill 无法授予存储权限。不要将整个维护者私人目录开放给其他人。
+
+| 内容 | 默认位置 |
+|---|---|
+| RNA-seq | `/home/machicheng/RNA-seq/Pipeline/rnaseq` |
+| CUT&RUN | `/home/machicheng/CUTnRUN` |
+| ATAC-seq | `/home/machicheng/ATAC-seq/pipeline_final` |
+| Conda 环境 | `/home/machicheng/.conda/envs/` 下的 `rnaseq`、`downstream`、`chipseq` |
+| 参考数据 | `/home/machicheng/reference` |
+| Nextflow | `/home/machicheng/softwares/nextflow` |
+
+已有指向本人 Pod 的 SSH 别名时，直接使用该别名。如果需要本地转发，先在单独的终端运行以下命令，将 POD_NAME 换成本人的 Pod 名称。
+
+```bash
+LAB_ACCOUNT="$(kubectl auth whoami -o jsonpath='{.status.userInfo.username}')"
+kubectl -n "zhaoslab-$LAB_ACCOUNT" get pods
+kubectl -n "zhaoslab-$LAB_ACCOUNT" port-forward --address 127.0.0.1 pod/POD_NAME 9999:22
+```
+
+在本机 `~/.ssh/config` 中为这个连接配置别名，例如下面的 `LabPod`。首次连接先通过可信渠道核对主机指纹。Skill 使用密钥登录和严格主机密钥校验。
+
+```sshconfig
+Host LabPod
+    HostName localhost
+    Port 9999
+```
+
+在仓库目录的另一个终端执行以下命令，按需将 LabPod 替换成已有别名。只有一个运行中的 Pod 时会自动选择，多个时安装参数加 `--pod POD_NAME`。
+
+```bash
+LAB_ACCOUNT="$(kubectl auth whoami -o jsonpath='{.status.userInfo.username}')"
+ssh -l "$LAB_ACCOUNT" LabPod 'id && uname -n'
+SKROOT="$HOME/.codex/skills"
+bash install.sh --cluster-user "$LAB_ACCOUNT" --ssh-host LabPod --target "$SKROOT"
+bash "$SKROOT/med-pod-exec-lab/scripts/check_remote_env.sh"
+python3 "$SKROOT/rnaseq-pipeline-lab/scripts/pipeline_adapt.py" check --deep
+```
+
+升级时用 `--force --no-config`，在已有配置中填写 `LAB_SSH_HOST=LabPod`，并将旧的 `LAB_SCRATCH` 改为本人 home 下的私有目录。配置默认维护者为 machicheng，`LAB_CLUSTER_USER` 始终填本人。
+
+SSH 模式核对 API 账号、Pod 主机名、实际 UID/GID 和 home，并限制进程提权。Agent 仅可读取共享资源和原始输入，写入范围限于本人项目与私有缓存。共享路径自检验证可读性，系统级防写依赖挂载和 ACL。RNA-seq 还会检查 `/tmp/本人账号/nextflow` 的父目录权限。GPU Job 仍需个人 PVC 和镜像拉取凭据。
+
 ## 安装和升级
 
 本机需要 macOS 或 Linux、Bash、Python 3.9+ 和受信任的 `kubectl`。Pod 镜像也需要 Bash 与 Python 3。集群需支持 `kubectl auth whoami`，并由管理员配置下文的权限边界。
@@ -45,11 +89,11 @@ source "$SKROOT/med-pod-exec-lab/scripts/lab_config.sh"
 bash "$SKROOT/med-pod-exec-lab/scripts/check_remote_env.sh"
 ```
 
-`REMOTE_ENV_READY` 表示当前实际身份、共享挂载和本人写入目录通过本次检查。检查不会创建目录。Pod 如果仍以 root 启动，请由管理员提供非特权 Pod。
+`REMOTE_ENV_READY` 表示当前实际身份、共享挂载和本人写入目录通过本次检查。检查不会创建目录。平台默认 Pod 请使用上面的 SSH 登录方式。
 
 ## 运行分析
 
-FASTQ 输入树必须以只读方式挂载，内部链接须指向树内。个人输入也需独立只读挂载，避免在容器内暴露同一数据的可写路径。
+严格模式要求 FASTQ 输入树以只读方式挂载，内部链接须指向树内。建议个人输入也使用独立只读挂载，避免在容器内暴露同一数据的可写路径。
 
 三条 pipeline 均通过 `pipeline_adapt.py`。先用 `check --deep` 检查版本和参数。版本变化时自动读取只读管线的帮助，匹配已支持的参数别名并缓存。遇到 `DRIFT` 时停止并联系维护者检查接口。参数语义、默认行为和新增必填项仍需维护者核对。快照更新写入本人本机的私有缓存。适配器只接受经过定义和校验的参数，遇到未支持的 flag 时更新并审查 `adapt_spec.json`。
 

@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -70,7 +71,7 @@ def defaults(user: str, maintainer: str, root: str, conda_root: str) -> dict[str
         "LAB_CONDA_ROOT": conda_root, "LAB_REFERENCE": f"{root}/reference",
         "LAB_WORK_ROOT": f"{home}/lab-work", "LAB_RESULTS_ROOT": f"{home}/lab-results",
         "LAB_SCRATCH": f"/tmp/{user}", "LAB_POD": "", "LAB_CONTAINER": "",
-        "LAB_KUBE_CONTEXT": "", "LAB_KUBECTL": "kubectl",
+        "LAB_SSH_HOST": "", "LAB_KUBE_CONTEXT": "", "LAB_KUBECTL": "kubectl",
         "LAB_CODE_RNA": f"{root}/RNA-seq/Pipeline/rnaseq",
         "LAB_CODE_CUT": f"{root}/CUTnRUN", "LAB_CODE_ATAC": f"{root}/ATAC-seq/pipeline_final",
         "LAB_UPSTREAM_ENV": f"{conda_root}/rnaseq",
@@ -118,6 +119,11 @@ def validate_config(values: dict[str, str]) -> dict[str, str]:
                         or key in {"LAB_CONDA_BIN", "LAB_REFERENCE", "LAB_NEXTFLOW",
                                    "LAB_SCRATCH", "LAB_CUT_REFERENCE_BUNDLE"}):
             cfg[key] = str(path_value(value, key))
+    if cfg["LAB_SSH_HOST"]:
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", cfg["LAB_SSH_HOST"]):
+            raise LabError("invalid SSH alias")
+        if not values.get("LAB_SCRATCH"):
+            cfg["LAB_SCRATCH"] = f"{home}/.med-lab/scratch"
     for key in ("LAB_WORK_ROOT", "LAB_RESULTS_ROOT"):
         cfg[key] = owned_path(cfg[key], home, key)
     for first, second in (("LAB_WORK_ROOT", "LAB_RESULTS_ROOT"),
@@ -226,7 +232,7 @@ class Cluster:
             raise LabError(f"unexpected Kubernetes response while attempting to {purpose}")
         return obj
 
-    def select(self, pod: str = "") -> tuple[int, int]:
+    def select(self, pod: str = "") -> tuple[int, int] | None:
         pod = pod or self.pod or self.cfg["LAB_POD"]
         if not pod:
             objects = self.api_json("get", "pods", "--field-selector=status.phase=Running", "-o", "json",
@@ -251,7 +257,13 @@ class Cluster:
         if not any(item.get("name") == container and item.get("ready") and
                    "running" in item.get("state", {}) for item in status.get("containerStatuses", [])):
             raise LabError("selected container is not Ready")
-        identity = pod_identity(spec, container)
+        if self.cfg["LAB_SSH_HOST"]:
+            self.pod, self.pod_uid, self.container = pod, meta["uid"], container
+            return None
+        try:
+            identity = pod_identity(spec, container)
+        except LabError as exc:
+            raise LabError(f"{exc}. For a platform Pod, configure LAB_SSH_HOST for your own SSH login (see README).") from exc
         selected = next(item for item in spec["containers"] if item["name"] == container)
         empty_volumes = {item["name"] for item in spec.get("volumes", []) if "emptyDir" in item}
         self.private_tmp = any(mount["mountPath"] == "/tmp" and not mount.get("readOnly")
@@ -262,7 +274,16 @@ class Cluster:
 
     def remote(self, request: dict, *, pod: str = "", stdin: str | None = None,
                capture: bool = False) -> subprocess.CompletedProcess:
-        uid, gid = self.select(pod)
+        identity = self.select(pod)
+        if identity is None:
+            user = self.cfg["LAB_CLUSTER_USER"]
+            payload = dict(request, cfg=self.cfg, ssh_pod=self.pod)
+            remote = shlex.join(["python3", "-I", "-S", "-B", "-c", REMOTE_GUARD.read_text(),
+                                 json.dumps(payload)])
+            cmd = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+                   "-o", "ConnectTimeout=10", "-l", user, self.cfg["LAB_SSH_HOST"], remote]
+            return subprocess.run(cmd, input=stdin, capture_output=capture, text=True, check=False)
+        uid, gid = identity
         payload = dict(request, uid=uid, gid=gid, private_tmp=self.private_tmp, cfg=self.cfg)
         # Use Python in isolated mode before invoking any user command or shell startup code.
         cmd = [*self.base, "--request-timeout=120s", "exec", self.pod, "-c", self.container]

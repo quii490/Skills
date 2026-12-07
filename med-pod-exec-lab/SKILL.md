@@ -14,7 +14,7 @@ POD="$(lab_pod)"
 lab_exec "$POD" -- 'id && pwd'
 ```
 
-自检要求 Pod 以本人的普通用户 UID/GID 启动，并保护共享挂载。账号不符、Pod 为 root 或有特权、自检失败时停止。请管理员修正 Pod 和存储配置。多个 Running Pod 时设置 `LAB_POD`，多容器时设置 `LAB_CONTAINER`。
+平台 Pod 通过配置 LAB_SSH_HOST 使用本人的 SSH 别名。仅经 lab_exec 或 lab_exec_stdin 操作。禁止直接 kubectl exec、su、sudo 和切换用户。账号或 Pod 身份不符时停止。SSH 模式只验证共享路径可读，Agent 必须将共享目录和输入视作只读。未配置 SSH 时采用严格非特权 Pod 校验。多个 Running Pod 时设置 `LAB_POD`，多容器时设置 `LAB_CONTAINER`。
 
 用 `lab_exec [pod] -- 'command'` 运行单条 Shell 命令。用 `lab_exec_stdin "$script" "$POD"` 发送已审阅的脚本。两种方式都经过同一身份校验。用 pipeline 对应的 `run` 入口启动三条组学分析。不要把其 `plan` 打印的本机命令交给远端 Shell。
 

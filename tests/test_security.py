@@ -363,6 +363,20 @@ class LocalGuards(unittest.TestCase):
                 finally:
                     os.umask(umask)
 
+    def test_ssh_requires_matching_pod_and_nonroot_user(self):
+        with self.assertRaisesRegex(ValueError, "different Pod"):
+            remote_guard.ssh_identity("tester", self.root, "wrong-host.invalid")
+        with mock.patch.object(remote_guard.os, "getuid", return_value=0):
+            with self.assertRaisesRegex(ValueError, "non-root"):
+                remote_guard.ssh_identity("tester", self.root, os.uname().nodename)
+
+    def test_ssh_defaults_and_alias(self):
+        cfg = lab_runtime.validate_config({"LAB_CLUSTER_USER": "tester", "LAB_SSH_HOST": "LabPod"})
+        self.assertEqual(cfg["LAB_SCRATCH"], "/home/tester/.med-lab/scratch")
+        self.assertEqual(cfg["LAB_CODE_RNA"], "/home/machicheng/RNA-seq/Pipeline/rnaseq")
+        with self.assertRaisesRegex(lab_runtime.LabError, "SSH alias"):
+            lab_runtime.validate_config({"LAB_CLUSTER_USER": "tester", "LAB_SSH_HOST": "-V"})
+
     def test_runtime_positive_identity_and_kernel_checks(self):
         status = "NoNewPrivs: 1\nSeccomp: 2\nCapEff: 0\nCapPrm: 0\nCapAmb: 0\nCapBnd: 0\nCapInh: 0\n"
         with mock.patch.multiple(remote_guard.os, getuid=lambda: 1201, geteuid=lambda: 1201,
