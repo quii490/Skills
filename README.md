@@ -70,15 +70,15 @@ source $SKROOT/med-pod-exec-lab/scripts/lab_config.sh
 `~/.config/med-lab/config.env`：
 
 ```bash
-LAB_CLUSTER_USER=hujiatong          # 你的集群账号，不是 Mac 用户名
-LAB_NAMESPACE=zhaoslab-hujiatong
+LAB_CLUSTER_USER=<你的集群账号>     # 必须是你本人，不是 Mac 用户名
+LAB_NAMESPACE=zhaoslab-<你的集群账号>
 LAB_MAINTAINER=machicheng
 LAB_CODE_ROOT=/home/machicheng
 LAB_CONDA_ROOT=/home/machicheng/.conda/envs
 LAB_REFERENCE=/home/machicheng/reference
-LAB_WORK_ROOT=/home/hujiatong/lab-work
-LAB_RESULTS_ROOT=/home/hujiatong/lab-results
-LAB_SCRATCH=/tmp/hujiatong
+LAB_WORK_ROOT=/home/<你的集群账号>/lab-work
+LAB_RESULTS_ROOT=/home/<你的集群账号>/lab-results
+LAB_SCRATCH=/tmp/<你的集群账号>
 LAB_POD=                            # 留空自动查 Running pod
 LAB_EXEC_SU=1                       # pod 默认 root 时 su 到本人；pod 已是本人则设 0
 ```
@@ -259,6 +259,13 @@ python3 $SKROOT/<skill>/scripts/pipeline_adapt.py plan run --fastq ... --results
 | `/tmp/<你>` | 临时；pod 重建会丢 |
 
 - 不要 `su - machicheng`；共享版一律以 `LAB_CLUSTER_USER` 运行（`LAB_EXEC_SU=0` 用于 pod 本身已是本人）。
+
+### 账号使用红线（重要）
+
+- `LAB_CLUSTER_USER` **必须是使用者本人**；这个仓库的 skill 只服务于你自己的集群账号。
+- **禁止** `su - <其他实验室成员>`、禁止借他人的 kubeconfig/账号做测试。以别人身份操作会在集群审计日志里留下他人身份，并可能在他们 home 下创建文件。
+- 开发者验证“非维护者视角”时，必须使用管理员创建的**专用测试账号**并取得明确同意；不得使用任何实验室成员的真实账号。
+- 本仓库的 `tests/` 只跑无集群的离线逻辑，不包含真人账号测试。
 - 不要原地对维护者的 `results` 跑会写下游的 wrapper；只读源先复制/软链到自己的目录。
 - 不要杀别人的进程；只用精确 PID。
 - 渲染后的 GPU values 含密码，600、用完删除；不要提交/打印。
@@ -335,7 +342,7 @@ python3 $SKROOT/rnaseq-pipeline-lab/scripts/pipeline_adapt.py check --deep
 
 - CUT&RUN 集群代码已到 `8e394ea`（annotate 丢弃 TxDb 缺失 contig 的 peak；summarize_peaks 保留尾部空字段）；shared skill 的 `--reference-bundle` 已补上 2026-11-02 的 hg38/mm39 不可变参考包。
 - RNA-seq `9158a8b`、ATAC（无 git）当前 help 与快照一致；三个 pipeline 的 `check --deep` 均 OK。
-- 用 `hujiatong` 账号复测：维护者代码/环境只读、自己的目录可写；RNA dry-run、CUT/ATAC `--init-only` 均成功。
+- 权限模型与账号隔离要求见“账号使用红线”；非本人视角必须用专用测试账号，不得冒用实验室成员账号。
 - GPU chart 仍为 `med-helm/med 1.1.0`；values 渲染 + `helm template` 通过，未真实提交 GPU Job（需要使用者自己的凭据/配额）。
 
 ---

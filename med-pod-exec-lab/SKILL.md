@@ -42,7 +42,7 @@ kubectl exec "$POD" -n "$LAB_NAMESPACE" -- su - "$LAB_CLUSTER_USER" -c 'id; pwd'
 lab_exec "$POD" -- 'id; pwd'
 ```
 
-**不要** `su - machicheng`，除非你本人就是 machicheng。所有输出路径必须在 `/home/$LAB_CLUSTER_USER` 下。
+**不要** `su - machicheng`，除非你本人就是 machicheng；也**不要** `su -` 任何其他实验室成员。`LAB_CLUSTER_USER` 必须是本人，所有输出路径必须在 `/home/$LAB_CLUSTER_USER` 下。
 
 ## 3. 传脚本（base64 + 字节校验）
 

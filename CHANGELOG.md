@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07
+
+- Documentation/security: removed personal-account examples; added an explicit "never `su -` another person" policy and dedicated-test-account requirement.
+- No runtime behavior change; offline tests unchanged.
+
 ## 2026-11-13
 
 - Audit against current med.thu pipelines:

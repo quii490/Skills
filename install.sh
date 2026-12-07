@@ -2,7 +2,7 @@
 # Install the shared lab skills into a DSH/Codex skills directory.
 #
 # Example:
-#   bash install.sh --cluster-user hujiatong --target ~/.dsh/skills
+#   bash install.sh --cluster-user <your-account> --target ~/.dsh/skills
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -35,7 +35,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "$CLUSTER_USER" || "$NO_CONFIG" == "1" ]] || {
-  echo "ERROR: --cluster-user is required (your med.thu account, e.g. hujiatong)" >&2; exit 2; }
+  echo "ERROR: --cluster-user is required (YOUR OWN med.thu account)" >&2; exit 2; }
+# This installer is for the caller's own account. Never install with another person's LAB_CLUSTER_USER.
 TARGET="${TARGET/#\~/$HOME}"
 NAMESPACE="${NAMESPACE:-zhaoslab-$CLUSTER_USER}"
 WORK_ROOT="${WORK_ROOT:-/home/$CLUSTER_USER/lab-work}"
