@@ -89,6 +89,20 @@ def read_only(path, mounts):
     return path
 
 
+def check_input_tree(source, mounts):
+    read_only(source, mounts)
+
+    def fail(error):
+        raise error
+
+    for folder, dirs, files in os.walk(source, onerror=fail):
+        for name in dirs + files:
+            path = Path(folder) / name
+            if path.is_symlink():
+                target = path.resolve(strict=True)
+                require(under(target, source), f"input link leaves its read-only tree: {path}")
+
+
 def checked_tree(root, allowed, readonly_inputs, uid):
     """Validate an existing mutable tree, including Nextflow's staged links."""
     def walk_error(error):
@@ -289,7 +303,10 @@ def main(request):
             if kind == "fastq":
                 permitted.append(Path("/mnt/data1/lanPublic/input").resolve())
             require(any(under(source, root) for root in permitted), f"input is outside approved read paths: {source}")
-            read_only(source, mount_info)
+            if kind != "fastq":
+                read_only(source, mount_info)
+        if kind == "fastq":
+            check_input_tree(source, mount_info)
         require(source.is_dir() if kind == "fastq" else source.is_file(), f"invalid {kind} input: {source}")
         require(os.access(source, os.R_OK), f"cannot read input: {source}")
         readers.append(source)

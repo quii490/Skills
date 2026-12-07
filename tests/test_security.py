@@ -148,7 +148,8 @@ class InstalledSkills(unittest.TestCase):
             with self.subTest(skill=skill):
                 args = ["run", role, f"/home/tester/lab-results/{skill}",
                         "--fastq", "/home/tester/reads", "--species", "hg38", "--resume", *extra]
-                self.rejected(self.adapter(skill, "plan", *args), "DRIFT")
+                self.result(self.adapter(skill, "plan", *args))
+                self.assertEqual(self.records()[-1]["payload"]["mode"], "plan")
                 self.result(self.adapter(skill, "refresh"))
                 self.result(self.adapter(skill, "check", "--deep"))
                 plan = self.result(self.adapter(skill, "plan", *args))
@@ -160,6 +161,13 @@ class InstalledSkills(unittest.TestCase):
                 self.result(self.adapter(skill, "run", *args))
                 self.assertEqual(self.records()[-1]["payload"]["mode"], "pipeline")
         self.assertEqual(len(list((self.cfg.parent / "adapt").glob("*.json"))), 3)
+
+    def test_incompatible_help_stops_before_execution(self):
+        self.rejected(self.adapter("rnaseq", "run", "run", "--fastq", "/home/tester/reads",
+                                   "--results", "/home/tester/lab-results/project", "--species", "hg38",
+                                   scenario="incompatible"), "DRIFT")
+        self.assertFalse((self.cfg.parent / "adapt").exists())
+        self.assertFalse(any(row.get("payload", {}).get("mode") == "pipeline" for row in self.records()))
 
     def test_installed_snapshots_cover_every_required_file(self):
         for skill in ("rnaseq", "cutrun", "atacseq"):
@@ -302,6 +310,17 @@ class LocalGuards(unittest.TestCase):
                     remote_guard.main(request)
         finally:
             os.umask(umask)
+
+    def test_input_requires_read_only_mount_and_contained_links(self):
+        source = self.root / "inputs"
+        source.mkdir()
+        with self.assertRaisesRegex(ValueError, "read-only mount"):
+            remote_guard.check_input_tree(source, [(source, False)])
+        (source / "outside").symlink_to(self.root)
+        with mock.patch.object(remote_guard.os, "statvfs",
+                               return_value=mock.Mock(f_flag=remote_guard.os.ST_RDONLY)):
+            with self.assertRaisesRegex(ValueError, "input link leaves"):
+                remote_guard.check_input_tree(source, [(source, True)])
 
     def test_pipeline_plan_checks_paths_without_creating_dirs(self):
         fake_home = self.root / "member"

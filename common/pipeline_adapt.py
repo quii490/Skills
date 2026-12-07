@@ -90,6 +90,11 @@ def refresh(cluster, cfg, spec, request, current):
     new = capabilities(help_by_entry)
     if not all(new.values()):
         raise LabError("a pipeline entrypoint returned no supported flags")
+    for action in spec["actions"].values():
+        flags = new[action["entry"]]
+        for role in action["required"] + action.get("force", []):
+            if not set(spec["roles"][role]).intersection(flags):
+                raise LabError(f"DRIFT: {action['entry']} lacks a supported flag for {role}")
     previous = load_snapshot(cfg, spec).get("capabilities", {})
     path = cache_path(cfg, spec, create=True)
     record = dict(current, capabilities=new, help=help_by_entry, code_root=request["code"],
@@ -106,8 +111,9 @@ def refresh(cluster, cfg, spec, request, current):
     for entry, flags in new.items():
         added = sorted(set(flags) - set(previous.get(entry, [])))
         removed = sorted(set(previous.get(entry, [])) - set(flags))
-        print(f"{entry}: +{' '.join(added)}  -{' '.join(removed)}")
-    print(f"Saved private snapshot {path}")
+        print(f"{entry}: +{' '.join(added)}  -{' '.join(removed)}", file=sys.stderr)
+    print(f"Saved private snapshot {path}", file=sys.stderr)
+    return record
 
 
 def matches(snapshot, request, current, cluster):
@@ -237,12 +243,11 @@ def main():
         refresh(cluster, cfg, spec, probe, current)
         return 0
     snapshot = load_snapshot(cfg, spec)
-    if not matches(snapshot, probe, current, cluster):
-        raise LabError("DRIFT: reviewed pipeline hashes do not match; run refresh and review flags --help-text")
+    changed = not matches(snapshot, probe, current, cluster)
+    if changed or (args.cmd == "check" and args.deep):
+        snapshot = refresh(cluster, cfg, spec, probe, current)
     if args.cmd == "check":
-        if args.deep and capabilities(live_help(cluster, probe, current, spec)) != snapshot["capabilities"]:
-            raise LabError("DRIFT: pipeline help changed; run refresh and review flags --help-text")
-        print(f"OK: {spec['pipeline']} matches reviewed snapshot ({current['git_head']})")
+        print(f"OK: {spec['pipeline']} required flags verified ({current['git_head']})")
         return 0
 
     request = pipeline_request(cfg, spec, snapshot, probe, entry, pairs)

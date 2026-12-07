@@ -49,13 +49,15 @@ bash "$SKROOT/med-pod-exec-lab/scripts/check_remote_env.sh"
 
 ## 运行分析
 
-三条 pipeline 均通过 `pipeline_adapt.py`。先用 `check --deep` 检查版本和参数。如果返回 `DRIFT`，经维护者核对后执行 `refresh`，再用 `flags --help-text` 查阅变化。快照更新写入本人本机的私有缓存。适配器只接受经过定义和校验的参数，遇到未支持的 flag 时更新并审查 `adapt_spec.json`。
+FASTQ 输入树必须以只读方式挂载，内部链接须指向树内。个人输入也需独立只读挂载，避免在容器内暴露同一数据的可写路径。
+
+三条 pipeline 均通过 `pipeline_adapt.py`。先用 `check --deep` 检查版本和参数。版本变化时自动读取只读管线的帮助，匹配已支持的参数别名并缓存。遇到 `DRIFT` 时停止并联系维护者检查接口。参数语义、默认行为和新增必填项仍需维护者核对。快照更新写入本人本机的私有缓存。适配器只接受经过定义和校验的参数，遇到未支持的 flag 时更新并审查 `adapt_spec.json`。
 
 ```bash
 RNA="$SKROOT/rnaseq-pipeline-lab/scripts/pipeline_adapt.py"
 result="$LAB_RESULTS_ROOT/project-rna"
 work="$LAB_WORK_ROOT/project-rna"
-fastq="/home/$LAB_CLUSTER_USER/lab-data/fastq"
+fastq="/mnt/data1/lanPublic/input/project/fastq"
 
 python3 "$RNA" check --deep
 python3 "$RNA" plan run --fastq "$fastq" --results "$result" --work "$work" \

@@ -63,6 +63,9 @@ def main():
                 sys.exit("cannot read reviewed files")
             output = {"git_head": "simulated", "files": {f: "0" * 64 for f in payload["files"]}}
         elif mode == "help":
+            if scenario == "incompatible":
+                print("--help")
+                return
             root = payload["code"].split("/")[-1]
             name = {"rnaseq": "rnaseq", "CUTnRUN": "cutrun", "pipeline_final": "atacseq"}[root]
             entry = "downstream" if any("downstream" in arg for arg in payload["argv"]) else "run"

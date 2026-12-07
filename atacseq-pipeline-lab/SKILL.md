@@ -18,7 +18,7 @@ bash "$SKROOT/med-pod-exec-lab/scripts/check_remote_env.sh"
 python3 "$ADAPTER" check --deep
 ```
 
-自检通过后在本机使用 `plan` 与 `run`。如遇 `DRIFT`，核对维护者更新后用 `refresh` 刷新快照，并查看 `flags --help-text`。输出和 work 使用本人项目。核对用户授权、真实集群身份和路径后再写入。
+自检通过后在本机使用 `plan` 与 `run`。版本变化时自动读取只读管线的帮助，匹配已支持的参数别名并缓存。遇到 `DRIFT` 时停止并联系维护者检查接口。参数语义、默认行为和新增必填项仍需维护者核对。输出和 work 使用本人项目。核对用户授权、真实集群身份和路径后再写入。
 
 ## 初始化和分析
 
