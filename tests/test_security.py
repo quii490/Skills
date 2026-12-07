@@ -1,0 +1,308 @@
+"""Exercise the installed launchers and path guards without a live cluster."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "common"))
+import lab_runtime
+import remote_guard
+
+
+class InstalledSkills(unittest.TestCase):
+    def setUp(self):
+        self.fixture = tempfile.TemporaryDirectory()
+        self.addCleanup(self.fixture.cleanup)
+        self.home = Path(self.fixture.name).resolve()
+        self.log = self.home / "calls.jsonl"
+        self.kube = self.home / "kubectl"
+        self.kube.symlink_to(ROOT / "tests/mock_kubectl.py")
+        self.cfg = self.home / ".config/med-lab/config.env"
+        self.skills = self.home / "skills"
+        self.env = dict(os.environ, HOME=str(self.home), LAB_CONFIG=str(self.cfg),
+                        PATH=f"{self.home}{os.pathsep}{os.environ['PATH']}", MOCK_LAB_LOG=str(self.log))
+        self.result(self.install())
+
+    def install(self, *args):
+        return self.call("bash", ROOT / "install.sh", "--cluster-user", "tester", "--target", self.skills, *args)
+
+    def call(self, *argv, scenario="", input=None):
+        return subprocess.run([str(arg) for arg in argv], input=input,
+                              env=dict(self.env, MOCK_LAB_SCENARIO=scenario),
+                              text=True, capture_output=True, timeout=20)
+
+    def result(self, result):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def rejected(self, result, reason):
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(reason, result.stderr)
+
+    def records(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+
+    def append_config(self, value):
+        with self.cfg.open("a") as file:
+            file.write(value + "\n")
+
+    def pod_script(self, command, scenario=""):
+        path = self.skills / "med-pod-exec-lab/scripts/lab_config.sh"
+        return self.call("bash", "-c", f'source "$1" && {command}', "fixture", path, scenario=scenario)
+
+    def adapter(self, skill, *args, scenario=""):
+        return self.call(sys.executable, self.skills / f"{skill}-pipeline-lab/scripts/pipeline_adapt.py",
+                         *args, scenario=scenario)
+
+    def gpu(self, *args, scenario=""):
+        return self.call(sys.executable, self.skills / "med-gpu-job-lab/scripts/gpu_job.py",
+                         *args, scenario=scenario)
+
+    def test_installer_private_and_preserves_upgrade(self):
+        self.assertEqual(self.cfg.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(self.cfg.with_name("registry.env").exists())
+        old = self.skills / "med-pod-exec-lab/extra.txt"
+        old.write_text("user changes")
+        self.rejected(self.install(), "skills already exist")
+        self.assertEqual(old.read_text(), "user changes")
+        self.result(self.install("--force"))
+        backups = list(self.home.glob(".med-lab-backup-*/med-pod-exec-lab/extra.txt"))
+        self.assertEqual([p.read_text() for p in backups], ["user changes"])
+        self.assertEqual(len(list(self.cfg.parent.glob(".med-lab-config-*/previous.env"))), 1)
+        for path in self.skills.glob("*-lab"):
+            self.assertIn(f"name: {path.name}", (path / "SKILL.md").read_text())
+            script = path / "scripts/lab_config.sh"
+            self.assertFalse(script.is_symlink())
+            self.result(self.call("bash", "-n", script))
+
+    def test_installer_rejects_symlink_destination(self):
+        dest = self.home / "linked"
+        dest.symlink_to(self.skills, target_is_directory=True)
+        self.rejected(self.install("--target", dest, "--force"), "expected an owned directory")
+        self.assertTrue(dest.is_symlink())
+
+    def test_config_must_be_private_literal_and_unique(self):
+        self.cfg.chmod(0o644)
+        self.rejected(self.pod_script("lab_pod"), "mode 600")
+        self.cfg.chmod(0o600)
+        self.append_config("LAB_WORK_ROOT=/home/tester/second-work")
+        self.rejected(self.pod_script("lab_pod"), "duplicate assignment")
+        self.assertEqual(self.records(), [])
+
+    def test_new_and_legacy_config_use_the_same_checked_exec(self):
+        self.append_config("LAB_EXEC_SU=1")
+        self.assertEqual(self.result(self.pod_script("lab_pod")), "analysis")
+        self.assertEqual(self.result(self.pod_script("lab_exec -- 'id'")), "checked shell")
+        self.assertEqual(self.result(self.pod_script("lab_exec_stdin 'printf test' analysis")), "printf test")
+        shell = [r["payload"] for r in self.records() if "payload" in r]
+        self.assertEqual([r["mode"] for r in shell], ["shell", "shell"])
+        self.assertEqual([r["uid"] for r in shell], [1201, 1201])
+        self.assertNotIn("LAB_EXEC_SU", shell[0]["cfg"])
+
+    def test_identity_and_pod_rejections_never_exec(self):
+        for scenario, reason in [
+            ("wrong-user", "does not match"), ("whoami-down", "authenticate"),
+            ("root", "non-root UID/GID"), ("privileged", "non-root UID/GID"),
+            ("multi-pod", "set LAB_POD"), ("multi-container", "set LAB_CONTAINER"),
+        ]:
+            with self.subTest(scenario=scenario):
+                self.rejected(self.pod_script("lab_exec -- 'id'", scenario), reason)
+        self.assertFalse(any(r["command"][0] == "exec" for r in self.records()))
+
+    def test_environment_check_uses_guard_in_read_only_mode(self):
+        path = self.skills / "med-pod-exec-lab/scripts/check_remote_env.sh"
+        self.assertEqual(self.result(self.call("bash", path)), "REMOTE_ENV_READY")
+        self.assertEqual(self.records()[-1]["payload"]["mode"], "check")
+
+    def test_pipeline_write_scope_and_extra_fail_before_kubernetes(self):
+        for extra, reason in [
+            (["--results", "/home/maintainer/Lab/out"], "below /home/tester/lab-results"),
+            (["--results", "/home/tester/lab-results-old/out"], "below /home/tester/lab-results"),
+            (["--results", "/home/tester/lab-results/../other"], "literal components"),
+            (["--results", "/home/tester/lab-results/tester", "--extra", "--example"], "was removed"),
+            (["--results", "/home/tester/lab-results/tester", "--padj", "0.05"], "unexpected"),
+            (["--results", "/home/tester/lab-results/tester", "--species", "hg38"], "repeated"),
+        ]:
+            with self.subTest(extra=extra):
+                self.rejected(self.adapter("rnaseq", "plan", "run", "--fastq", "/home/tester/reads",
+                                           "--species", "hg38", *extra), reason)
+        self.assertEqual(self.records(), [])
+
+    def test_pipeline_plans_and_runs_all_three_through_guard(self):
+        for skill, role, extra in [
+            ("rnaseq", "--results", ["--strand", "reverse"]),
+            ("cutrun", "--outdir", ["--assay", "cutrun"]),
+            ("atacseq", "--outdir", ["--preset", "quick"]),
+        ]:
+            with self.subTest(skill=skill):
+                args = ["run", role, f"/home/tester/lab-results/{skill}",
+                        "--fastq", "/home/tester/reads", "--species", "hg38", "--resume", *extra]
+                self.rejected(self.adapter(skill, "plan", *args), "DRIFT")
+                self.result(self.adapter(skill, "refresh"))
+                self.result(self.adapter(skill, "check", "--deep"))
+                plan = self.result(self.adapter(skill, "plan", *args))
+                self.assertEqual(shlex.split(plan)[2:], ["run", *args])
+                payload = self.records()[-1]["payload"]
+                self.assertEqual(payload["mode"], "plan")
+                self.assertIn("--resume", payload["argv"])
+                self.assertEqual(payload["reads"], [["/home/tester/reads", "fastq"]])
+                self.result(self.adapter(skill, "run", *args))
+                self.assertEqual(self.records()[-1]["payload"]["mode"], "pipeline")
+        self.assertEqual(len(list((self.cfg.parent / "adapt").glob("*.json"))), 3)
+
+    def test_pipeline_never_uses_cached_flags_after_verification_failure(self):
+        self.result(self.adapter("rnaseq", "refresh"))
+        args = ["run", "run", "--fastq", "/home/tester/reads",
+                "--results", "/home/tester/lab-results/run-1", "--species", "hg38"]
+        self.rejected(self.adapter("rnaseq", *args, scenario="hashes-down"), "cannot read reviewed files")
+        modes = [r["payload"]["mode"] for r in self.records() if "payload" in r]
+        self.assertNotIn("pipeline", modes)
+
+    def gpu_fixture(self):
+        self.append_config("LAB_GPU_HOME_PVC=home-tester")
+        self.append_config("LAB_GPU_SHARED_PVC=lab-readonly")
+        self.append_config("LAB_GPU_IMAGE_PULL_SECRET=harbor-tester")
+        return ["--name", "job-1", "--image", "base.med.thu/lab/example@sha256:" + "a" * 64,
+                "--workdir", "/home/tester/lab-work/project", "--script", "printf test"]
+
+    def test_gpu_plan_and_submit_use_nonprivileged_pod_without_secret_data(self):
+        args = self.gpu_fixture()
+        self.assertEqual(self.result(self.gpu("check")), "GPU_ENV_READY")
+        self.result(self.gpu("plan", *args))
+        creates = [row["command"] for row in self.records() if row.get("command", [None])[0] == "create"]
+        self.assertEqual(sum("--dry-run=server" in call for call in creates), 1)
+        self.assertEqual(len([row for row in self.records() if "job" in row]), 1)
+        self.result(self.gpu("submit", *args))
+        job = [row["job"] for row in self.records() if "job" in row][-1]
+        spec = job["spec"]["template"]["spec"]
+        self.assertEqual(lab_runtime.pod_identity(spec, "analysis"), (1201, 1201))
+        self.assertFalse(spec["automountServiceAccountToken"])
+        self.assertTrue(spec["containers"][0]["securityContext"]["readOnlyRootFilesystem"])
+        self.assertTrue(spec["volumes"][2]["persistentVolumeClaim"]["readOnly"])
+        self.assertNotIn("password", json.dumps(job).lower())
+
+    def test_gpu_blocks_legacy_cleanup_and_admission_mutations(self):
+        marker = self.home / "keep.txt"
+        marker.write_text("keep")
+        script = self.skills / "med-gpu-job-lab/scripts/render_values.sh"
+        self.rejected(self.call("bash", script, "--cleanup", marker), "retired")
+        self.assertEqual(marker.read_text(), "keep")
+        self.rejected(self.gpu("submit", *self.gpu_fixture(), scenario="mutated-job"), "non-root UID/GID")
+        creates = [row["command"] for row in self.records() if row.get("command", [None])[0] == "create"]
+        self.assertEqual(len(creates), 1)
+        self.assertIn("--dry-run=server", creates[0])
+
+
+class LocalGuards(unittest.TestCase):
+    def setUp(self):
+        self.fixture = tempfile.TemporaryDirectory()
+        self.addCleanup(self.fixture.cleanup)
+        self.root = Path(self.fixture.name).resolve()
+        self.uid = os.getuid()
+
+    def test_paths_cannot_follow_directory_link_or_external_hardlink(self):
+        owned = self.root / "work"
+        owned.mkdir()
+        outside = self.root / "other"
+        outside.mkdir()
+        alias = owned / "alias"
+        alias.symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "symlink or non-directory"):
+            remote_guard.write_directory(alias / "new", self.uid, create=True)
+        self.assertFalse((outside / "new").exists())
+        with self.assertRaisesRegex(ValueError, "symlink leaves"):
+            remote_guard.checked_tree(owned, [owned], [], self.uid)
+        alias.unlink()
+        old = outside / "file.txt"
+        old.write_text("keep")
+        os.link(old, owned / "linked.txt")
+        with self.assertRaisesRegex(ValueError, "hard link"):
+            remote_guard.checked_tree(owned, [owned], [], self.uid)
+
+    def test_dedicated_declared_input_link_is_accepted(self):
+        owned = self.root / "work"
+        owned.mkdir()
+        source = self.root / "inputs"
+        source.mkdir()
+        (source / "reads.txt").write_text("reads")
+        (owned / "reads.txt").symlink_to(source / "reads.txt")
+        remote_guard.checked_tree(owned, [owned], [source], self.uid)
+
+    def test_read_only_check_refuses_nested_writable_mount(self):
+        with mock.patch.object(remote_guard.os, "statvfs",
+                               return_value=mock.Mock(f_flag=remote_guard.os.ST_RDONLY)):
+            self.assertEqual(remote_guard.read_only(self.root, [(self.root, True)]), self.root)
+            with self.assertRaisesRegex(ValueError, "read-only mount"):
+                remote_guard.read_only(self.root, [(self.root, True), (self.root / "nested", False)])
+
+    def test_pipeline_plan_checks_paths_without_creating_dirs(self):
+        fake_home = self.root / "member"
+        fake_home.mkdir()
+        code = self.root / "read-only"
+        code.mkdir()
+        (code / "wrapper.sh").write_text("# fixture")
+        reads = fake_home / "reads"
+        reads.mkdir()
+        cfg = lab_runtime.validate_config({"LAB_CLUSTER_USER": "tester"})
+        cfg.update(LAB_HOME=str(fake_home), LAB_WORK_ROOT=str(fake_home / "work"),
+                   LAB_RESULTS_ROOT=str(fake_home / "results"), LAB_SCRATCH=str(fake_home / "scratch"),
+                   LAB_CONDA_BIN=str(code), LAB_CONDA_ROOT=str(code), LAB_REFERENCE=str(code),
+                   LAB_NEXTFLOW=str(code / "wrapper.sh"), LAB_CHIPSEQ_ENV=str(code))
+        proof = {"git_head": "fake", "files": {"wrapper.sh": "0" * 64}}
+        output = fake_home / "results/project"
+        launch = fake_home / "work/project"
+        request = {
+            "cfg": cfg, "mode": "plan", "uid": self.uid, "gid": os.getgid(), "pipeline": "atac",
+            "code": str(code), "files": ["wrapper.sh"], "argv": ["wrapper.sh"],
+            "expected": proof, "launch": str(launch), "output": str(output),
+            "write": [str(output)], "reads": [[str(reads), "fastq"]],
+        }
+        with mock.patch.multiple(remote_guard, verify_identity=mock.DEFAULT, mount_table=mock.DEFAULT,
+                                 hashes=mock.DEFAULT), mock.patch.object(
+                                     remote_guard, "read_only", side_effect=lambda path, mounts: path):
+            with mock.patch.object(remote_guard.hashes, "return_value", proof):
+                umask = os.umask(0o077)
+                try:
+                    remote_guard.main(request)
+                    self.assertFalse(output.exists())
+                    self.assertFalse(launch.exists())
+                    self.assertFalse((fake_home / "scratch").exists())
+                    output.parent.mkdir()
+                    output.symlink_to(reads)
+                    with self.assertRaisesRegex(ValueError, "symlink or non-directory"):
+                        remote_guard.main(dict(request, mode="pipeline"))
+                    self.assertFalse(launch.exists())
+                    self.assertEqual(list(reads.iterdir()), [])
+                finally:
+                    os.umask(umask)
+
+    def test_runtime_positive_identity_and_kernel_checks(self):
+        status = "NoNewPrivs: 1\nSeccomp: 2\nCapEff: 0\nCapPrm: 0\nCapAmb: 0\nCapBnd: 0\nCapInh: 0\n"
+        with mock.patch.multiple(remote_guard.os, getuid=lambda: 1201, geteuid=lambda: 1201,
+                                 getgid=lambda: 1201, getegid=lambda: 1201):
+            account = mock.Mock(pw_name="tester", pw_dir=str(self.root))
+            with mock.patch.object(remote_guard.pwd, "getpwuid", return_value=account), \
+                    mock.patch.object(Path, "read_text", return_value=status):
+                remote_guard.verify_identity("tester", self.root, 1201, 1201, True)
+                with self.assertRaisesRegex(ValueError, "authenticated cluster account"):
+                    remote_guard.verify_identity("other", self.root, 1201, 1201, True)
+
+    def test_runtime_rejects_uid_or_gid_zero_before_other_checks(self):
+        for uid, gid in [(0, 1201), (1201, 0)]:
+            with self.subTest(uid=uid, gid=gid):
+                with mock.patch.object(remote_guard.os, "geteuid", return_value=uid):
+                    with self.assertRaisesRegex(ValueError, "non-root identity"):
+                        remote_guard.verify_identity("tester", self.root, uid, gid, True)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

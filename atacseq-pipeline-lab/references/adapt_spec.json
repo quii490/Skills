@@ -9,8 +9,14 @@
     "atacseq-downstream/run_downstream_atac.R"
   ],
   "entrypoints": {
-    "run": "bash run_auto_atacseq.sh",
-    "downstream": "bash run_auto_atacseq.sh --mode downstream"
+    "run": [
+      "run_auto_atacseq.sh"
+    ],
+    "downstream": [
+      "run_auto_atacseq.sh",
+      "--mode",
+      "downstream"
+    ]
   },
   "roles": {
     "fastq": [
@@ -50,6 +56,9 @@
     ],
     "background": [
       "--background"
+    ],
+    "work": [
+      "--work-dir"
     ]
   },
   "booleans": [
@@ -84,7 +93,8 @@
         "resume",
         "background",
         "max_cpus",
-        "max_mem"
+        "max_mem",
+        "work"
       ]
     },
     "downstream": {

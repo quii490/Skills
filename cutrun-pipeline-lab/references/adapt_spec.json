@@ -5,11 +5,16 @@
     "pipelines/chipseq_auto_nf/run_auto_chipseq.sh",
     "pipelines/chipseq_auto_nf/run_pipeline.sh",
     "pipelines/chipseq_auto_nf/run_downstream.sh",
-    "pipelines/chipseq_auto_nf/main.nf"
+    "pipelines/chipseq_auto_nf/main.nf",
+    "pipelines/chipseq_auto_nf/nextflow.config"
   ],
   "entrypoints": {
-    "run": "bash pipelines/chipseq_auto_nf/run_auto_chipseq.sh",
-    "downstream": "bash pipelines/chipseq_auto_nf/run_downstream.sh"
+    "run": [
+      "pipelines/chipseq_auto_nf/run_auto_chipseq.sh"
+    ],
+    "downstream": [
+      "pipelines/chipseq_auto_nf/run_downstream.sh"
+    ]
   },
   "roles": {
     "fastq": [
@@ -67,19 +72,21 @@
     "background": [
       "--background"
     ],
-    "skip_preflight": [
-      "--skip-preflight"
-    ],
     "reference_bundle": [
       "--reference-bundle"
+    ],
+    "work": [
+      "--work-dir"
+    ],
+    "allow_no_control": [
+      "--allow-no-control"
     ]
   },
   "booleans": [
     "init",
     "preview",
     "resume",
-    "background",
-    "skip_preflight"
+    "background"
   ],
   "actions": {
     "init": {
@@ -126,7 +133,9 @@
         "background",
         "max_cpus",
         "max_mem",
-        "reference_bundle"
+        "reference_bundle",
+        "work",
+        "allow_no_control"
       ]
     },
     "downstream": {

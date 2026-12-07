@@ -5,11 +5,18 @@
     "rnaseq/run_auto_rnaseq.sh",
     "rnaseq/main.nf",
     "rnaseq/nextflow.config",
-    "rnaseq-downstream/run_downstream.R"
+    "rnaseq-downstream/run_downstream.R",
+    "rnaseq/run_pipeline.sh",
+    "rnaseq/conf/paths.env"
   ],
   "entrypoints": {
-    "run": "bash rnaseq/run_auto_rnaseq.sh",
-    "downstream": "bash rnaseq/run_auto_rnaseq.sh --downstream"
+    "run": [
+      "rnaseq/run_auto_rnaseq.sh"
+    ],
+    "downstream": [
+      "rnaseq/run_auto_rnaseq.sh",
+      "--downstream"
+    ]
   },
   "roles": {
     "fastq": [

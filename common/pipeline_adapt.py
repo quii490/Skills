@@ -1,342 +1,259 @@
 #!/usr/bin/env python3
-"""Adapt a shared pipeline skill to the current maintainer code.
-
-Commands:
-  refresh   capture code hashes + live --help + capability flags; update snapshot
-  check     compare current code/flags with the snapshot; exit 1 on drift
-  flags     print the flags captured for each entrypoint
-  plan      build a command for a logical action using current flag names
-  run       plan + execute on the pod (short commands / dry-runs)
-
-The spec lives at references/adapt_spec.json. Role aliases make `plan`
-survive flag renames; the agent can always use `--extra` for new flags.
-"""
+"""Inspect, plan and run a shared pipeline through the checked Pod launcher."""
 from __future__ import annotations
 
 import argparse
-import contextlib
-import io
+import hashlib
 import json
+import math
 import os
+from pathlib import Path, PurePosixPath
 import re
 import shlex
-import subprocess
+import stat
 import sys
-from datetime import datetime, timezone
-from pathlib import Path
+import tempfile
 
-SKILL_DIR = Path(__file__).resolve().parent.parent
+# The tracked per-skill entrypoint links here. Installed copies are self-contained.
+SKILL_DIR = Path(__file__).absolute().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.dont_write_bytecode = True
+from lab_runtime import Cluster, LabError, load_config, owned_path, path_value, private_read
+
 SPEC = SKILL_DIR / "references/adapt_spec.json"
 SNAP = SKILL_DIR / "references/code_snapshot.json"
-GEN = SKILL_DIR / "references/generated"
+FLAG = re.compile(r"--[A-Za-z0-9][A-Za-z0-9-]*")
+ENUMS = {
+    "species": {"hg38", "mm10", "mm39"},
+    "strand": {"unstranded", "forward", "reverse"},
+    "layout": {"auto", "PE", "SE"},
+    "preset": {"quick", "standard", "full"},
+    "levels": {"peak", "bin", "both"},
+    "tier": {"small", "standard", "full"},
+    "assay": {"chipseq", "cutrun", "cuttag"},
+    "allow_no_control": {"true", "false"},
+}
+COUNT_ROLES = {"threads", "peak_jobs", "max_cpus", "heatmap"}
+NUMBER_ROLES = {"padj", "lfc", "basemean"}
+OUTPUT_ROLES = {"outdir", "results", "work", "plots"}
 
 
-def die(msg: str, code: int = 2):
-    print(f"ERROR: {msg}", file=sys.stderr)
-    sys.exit(code)
+def checked(call):
+    if call.returncode:
+        raise LabError((call.stderr or call.stdout).strip() or "Pod command failed")
+    return call.stdout
 
 
-def load_config() -> dict:
-    cfg = Path(os.environ.get("LAB_CONFIG", Path.home() / ".config/med-lab/config.env"))
-    if not cfg.exists():
-        die(f"lab config not found: {cfg}")
-    env = {}
-    for line in cfg.read_text().splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        env[k.strip()] = v.strip().strip('"').strip("'")
-    user = env.get("LAB_CLUSTER_USER")
-    if not user:
-        die("LAB_CLUSTER_USER missing in config")
-    env.setdefault("LAB_NAMESPACE", f"zhaoslab-{user}")
-    env.setdefault("LAB_MAINTAINER", "machicheng")
-    root = env.setdefault("LAB_CODE_ROOT", f"/home/{env['LAB_MAINTAINER']}")
-    env.setdefault("LAB_CODE_RNA", f"{root}/RNA-seq/Pipeline/rnaseq")
-    env.setdefault("LAB_CODE_CUT", f"{root}/CUTnRUN")
-    env.setdefault("LAB_CODE_ATAC", f"{root}/ATAC-seq/pipeline_final")
-    env.setdefault("LAB_KUBECTL", "kubectl")
-    return env
+def live_hashes(cluster, request):
+    return json.loads(checked(cluster.remote(dict(request, mode="hashes"), capture=True)))
 
 
-def load_spec() -> dict:
-    if not SPEC.exists():
-        die(f"adapt spec missing: {SPEC}")
-    return json.loads(SPEC.read_text())
-
-
-def pod(cfg: dict) -> str:
-    if cfg.get("LAB_POD"):
-        return cfg["LAB_POD"]
-    for _ in range(3):
-        p = subprocess.run(
-            [cfg["LAB_KUBECTL"], "get", "pods", "-n", cfg["LAB_NAMESPACE"],
-             "--request-timeout=15s", "-o",
-             'jsonpath={range .items[?(@.status.phase=="Running")]}{.metadata.name}{"\\n"}{end}'],
-            capture_output=True, text=True)
-        name = (p.stdout or "").strip().splitlines()
-        if name:
-            return name[0]
-    die(f"no Running pod in {cfg['LAB_NAMESPACE']}")
-
-
-def remote(cfg: dict, cmd: str, check: bool = False) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [cfg["LAB_KUBECTL"], "exec", pod(cfg), "-n", cfg["LAB_NAMESPACE"],
-         "--request-timeout=120s", "--",
-         "su", "-", cfg["LAB_CLUSTER_USER"], "-c", cmd],
-        capture_output=True, text=True, check=check)
-
-
-def code_root(cfg: dict, spec: dict) -> str:
-    var = spec.get("code_var", "LAB_CODE_RNA")
-    return cfg.get(var) or die(f"{var} missing in config")
-
-
-def remote_capture(cfg: dict, code: str, cmd: str) -> str:
-    p = remote(cfg, f"cd {shlex.quote(code)} && {cmd}")
-    return (p.stdout or "") + (p.stderr or "")
-
-
-def parse_flags(text: str) -> list[str]:
-    return sorted(set(re.findall(r"--[A-Za-z0-9][A-Za-z0-9-]*", text)))
-
-
-def hashes(cfg: dict, spec: dict, code: str) -> tuple[str, dict[str, str]]:
-    files = spec.get("files", [])
-    q = " ".join(shlex.quote(f) for f in files)
-    p = remote(cfg, f"cd {shlex.quote(code)} && {{ git rev-parse HEAD 2>/dev/null || echo none; }} && sha256sum {q}")
-    if p.returncode != 0:
-        die(f"cannot read {code}: {(p.stderr or p.stdout).strip()[:300]}")
-    lines = (p.stdout or "").splitlines()
-    head = lines[0].strip() if lines else "none"
-    out = {}
-    for line in lines[1:]:
-        parts = line.split()
-        if len(parts) == 2:
-            out[parts[1]] = parts[0]
-    return head, out
-
-
-def do_refresh(cfg: dict, spec: dict) -> None:
-    code = code_root(cfg, spec)
-    GEN.mkdir(parents=True, exist_ok=True)
-    old_caps = {}
-    if SNAP.exists():
-        try:
-            old_caps = json.loads(SNAP.read_text()).get("capabilities", {})
-        except Exception:
-            pass
-    head, hs = hashes(cfg, spec, code)
-    caps, help_all = {}, []
-    for name, cmd in spec.get("entrypoints", {}).items():
-        text = remote_capture(cfg, code, cmd + " --help")
-        (GEN / f"help_{name}.txt").write_text(text)
-        help_all.append(f"===== {name} =====\n{text}\n")
-        caps[name] = parse_flags(text)
-    (GEN / "help.txt").write_text("".join(help_all))
-    all_flags = sorted({f for v in caps.values() for f in v})
-    (GEN / "params.txt").write_text("\n".join(all_flags) + "\n")
-    # diffs
-    old_all = sorted({f for v in old_caps.values() for f in v}) if old_caps else []
-    (GEN / "params_added.txt").write_text("\n".join(sorted(set(all_flags) - set(old_all))) + "\n")
-    (GEN / "params_removed.txt").write_text("\n".join(sorted(set(old_all) - set(all_flags))) + "\n")
-    obj = {
-        "pipeline": spec.get("pipeline", SKILL_DIR.name),
-        "code_root": code,
-        "git_head": head,
-        "captured_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "files": hs,
-        "capabilities": caps,
+def live_help(cluster, request, current, spec):
+    return {
+        entry: checked(cluster.remote(
+            dict(request, mode="help", argv=argv, expected=current), capture=True))
+        for entry, argv in spec["entrypoints"].items()
     }
-    SNAP.write_text(json.dumps(obj, indent=2, sort_keys=True) + "\n")
-    print(f"refreshed {obj['pipeline']} -> {SNAP}")
-    print(f"flags: {len(all_flags)}; help: {GEN/'help.txt'}")
-    added = [x for x in (GEN / "params_added.txt").read_text().splitlines() if x]
-    removed = [x for x in (GEN / "params_removed.txt").read_text().splitlines() if x]
-    if added:
-        print("new flags: " + " ".join(added))
-    if removed:
-        print("removed flags: " + " ".join(removed))
 
 
-def cmd_refresh(args: argparse.Namespace) -> None:
-    do_refresh(load_config(), load_spec())
+def capabilities(help_by_entry):
+    return {entry: sorted(set(FLAG.findall(value))) for entry, value in help_by_entry.items()}
 
 
-def ensure_fresh(cfg: dict, spec: dict) -> None:
-    """Auto-refresh capabilities if the maintainer code changed."""
-    if not SNAP.exists():
-        print("[adapt] no snapshot; refreshing capabilities", file=sys.stderr)
-        do_refresh(cfg, spec)
-        return
+def cache_path(cfg, spec, create=False):
+    # Private and keyed by configuration, so another context cannot reuse an
+    # unrelated snapshot even when the library code paths have the same names.
+    directory = Path.home().resolve()
+    for part in (".config", "med-lab", "adapt"):
+        directory /= part
+        if create:
+            directory.mkdir(mode=0o700, exist_ok=True)
+        if directory.exists() or directory.is_symlink():
+            info = directory.lstat()
+            forbidden = 0o077 if part == "adapt" else 0o022
+            if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+                    or info.st_mode & forbidden):
+                raise LabError("adapter cache needs owned directories without symlinks or shared write access")
+    key = hashlib.sha256(json.dumps(cfg, sort_keys=True).encode()).hexdigest()[:16]
+    return directory / f"{spec['pipeline']}-{key}.json"
+
+
+def load_snapshot(cfg, spec):
+    cache = cache_path(cfg, spec)
+    if cache.exists() or cache.is_symlink():
+        return json.loads(private_read(cache))
+    return json.loads(SNAP.read_text())
+
+
+def refresh(cluster, cfg, spec, request, current):
+    help_by_entry = live_help(cluster, request, current, spec)
+    new = capabilities(help_by_entry)
+    if not all(new.values()):
+        raise LabError("a pipeline entrypoint returned no supported flags")
+    previous = load_snapshot(cfg, spec).get("capabilities", {})
+    path = cache_path(cfg, spec, create=True)
+    record = dict(current, capabilities=new, help=help_by_entry, code_root=request["code"],
+                  context=cluster.base[1])
+    fd, name = tempfile.mkstemp(prefix=".snapshot-", dir=path.parent)
     try:
-        with contextlib.redirect_stderr(io.StringIO()):
-            head, hs = hashes(cfg, spec, code_root(cfg, spec))
-    except SystemExit:
-        print("[adapt] WARN: cannot check code drift; using cached capabilities", file=sys.stderr)
-        return
-    snap = json.loads(SNAP.read_text())
-    changed = head != snap.get("git_head") or any(
-        hs.get(f) != h for f, h in snap.get("files", {}).items()
-    )
-    if changed:
-        print("[adapt] pipeline code changed; refreshing capabilities", file=sys.stderr)
-        do_refresh(cfg, spec)
+        with os.fdopen(fd, "w", encoding="utf-8") as output:
+            json.dump(record, output, indent=2)
+            output.write("\n")
+        os.replace(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+    # Surface flag changes so the caller can review semantics before running.
+    for entry, flags in new.items():
+        added = sorted(set(flags) - set(previous.get(entry, [])))
+        removed = sorted(set(previous.get(entry, [])) - set(flags))
+        print(f"{entry}: +{' '.join(added)}  -{' '.join(removed)}")
+    print(f"Saved private snapshot {path}")
 
 
-def current_caps(cfg: dict, spec: dict, code: str) -> dict[str, list[str]]:
-    out = {}
-    for name, cmd in spec.get("entrypoints", {}).items():
-        out[name] = parse_flags(remote_capture(cfg, code, cmd + " --help"))
-    return out
+def matches(snapshot, request, current, cluster):
+    return (snapshot.get("code_root") == request["code"]
+            and snapshot.get("context", cluster.base[1]) == cluster.base[1]
+            and all(snapshot.get(key) == current[key] for key in ("files", "git_head")))
 
 
-def cmd_check(args: argparse.Namespace) -> None:
-    cfg, spec = load_config(), load_spec()
-    if not SNAP.exists():
-        die("no snapshot; run: pipeline_adapt.py refresh")
-    snap = json.loads(SNAP.read_text())
-    code = code_root(cfg, spec)
-    head, hs = hashes(cfg, spec, code)
-    drift = []
-    if head != snap.get("git_head"):
-        drift.append(f"git_head {snap.get('git_head')} -> {head}")
-    for f, h in snap.get("files", {}).items():
-        if hs.get(f) != h:
-            drift.append(f"file {f}")
-    if getattr(args, "deep", False):
-        caps = current_caps(cfg, spec, code)
-        old = snap.get("capabilities", {})
-        for name in sorted(set(caps) | set(old)):
-            added = sorted(set(caps.get(name, [])) - set(old.get(name, [])))
-            removed = sorted(set(old.get(name, [])) - set(caps.get(name, [])))
-            if added:
-                drift.append(f"{name} new flags: {' '.join(added)}")
-            if removed:
-                drift.append(f"{name} removed flags: {' '.join(removed)}")
-    if not drift:
-        print(f"OK: matches snapshot ({spec.get('pipeline')} @ {head})")
-        return
-    for d in drift:
-        print("DRIFT " + d)
-    print("run: pipeline_adapt.py refresh, then review references/generated/help.txt")
-    sys.exit(1)
-
-
-def cmd_flags(args: argparse.Namespace) -> None:
-    snap = json.loads(SNAP.read_text()) if SNAP.exists() else {}
-    caps = snap.get("capabilities", {})
-    for name, flags in caps.items():
-        print(f"== {name}")
-        for f in flags:
-            print(f)
-
-
-def resolve(caps: dict, entry: str, role: str, aliases: list[str]) -> str:
-    have = set(caps.get(entry, []))
-    for a in aliases:
-        if a in have:
-            return a
-    die(f"role '{role}' not found in {entry}; tried {aliases}. "
-        f"Current flags: {' '.join(sorted(have))}")
-
-
-def build_command(cfg: dict, spec: dict, snap: dict, action: str, pairs: dict[str, str], extra: str) -> str:
-    actions = spec.get("actions", {})
-    if action not in actions:
-        die(f"unknown action '{action}'; choose from {', '.join(actions)}")
-    a = actions[action]
-    entry = a["entry"]
-    caps = snap.get("capabilities", {})
-    roles = spec.get("roles", {})
-    bools = set(spec.get("booleans", []))
-    for r in a.get("force", []):
-        pairs.setdefault(r, "1")
-    allowed = set(a.get("required", [])) | set(a.get("optional", [])) | set(a.get("force", []))
-    for r in pairs:
-        if r not in allowed:
-            die(f"--{r.replace('_','-')} is not valid for action '{action}'; allowed: {', '.join(sorted(allowed))}")
-    for r in a.get("required", []):
-        if r not in pairs:
-            die(f"missing --{r.replace('_','-')} (required for {action})")
-    flags = []
-    for role, aliases in roles.items():
-        if role not in pairs:
+def validated_args(args, spec, cfg):
+    action = spec["actions"].get(args.action)
+    if action is None:
+        raise LabError(f"unknown action {args.action}; choose from {', '.join(spec['actions'])}")
+    required = action.get("required", [])
+    forced = action.get("force", [])
+    allowed = set(required) | set(forced) | set(action.get("optional", []))
+    booleans = set(spec.get("booleans", []))
+    pairs = {}
+    tokens = iter(args.rest)
+    for token in tokens:
+        if token == "--extra" or token.startswith("--extra="):
+            raise LabError("--extra was removed; use a named role from the pipeline specification")
+        if not FLAG.fullmatch(token):
+            raise LabError(f"invalid option {token}")
+        role = token[2:].replace("-", "_")
+        if role not in allowed or role in pairs:
+            raise LabError(f"unexpected or repeated option {token} for {args.action}")
+        if role in booleans:
+            pairs[role] = True
             continue
-        flag = resolve(caps, entry, role, aliases)
-        if role in bools:
-            flags.append(flag)
+        value = next(tokens, "")
+        if not value or value.startswith("--"):
+            raise LabError(f"{token} requires a value")
+        if role in OUTPUT_ROLES:
+            root = cfg["LAB_WORK_ROOT" if role == "work" else "LAB_RESULTS_ROOT"]
+            pairs[role] = owned_path(value, root, token)
+        elif role in {"fastq", "reference_bundle"}:
+            path = path_value(value, token)
+            if role == "reference_bundle":
+                pairs[role] = owned_path(str(path), cfg["LAB_REFERENCE"], token)
+            else:
+                pairs[role] = str(path)
+        elif role in ENUMS:
+            if value not in ENUMS[role] or (role == "species" and spec["pipeline"] == "cutrun" and value == "mm10"):
+                raise LabError(f"unsupported value for {token}")
+            pairs[role] = value
+        elif role in COUNT_ROLES:
+            if not re.fullmatch(r"[1-9][0-9]{0,7}", value):
+                raise LabError(f"{token} requires a positive integer")
+            pairs[role] = value
+        elif role in NUMBER_ROLES:
+            if not re.fullmatch(r"(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", value):
+                raise LabError(f"{token} requires a nonnegative number")
+            if not math.isfinite(float(value)):
+                raise LabError(f"{token} requires a finite number")
+            if role == "padj" and not 0 < float(value) <= 1:
+                raise LabError("--padj must be greater than 0 and at most 1")
+            pairs[role] = value
+        elif role == "max_mem":
+            if not re.fullmatch(r"[1-9][0-9]*(?:\.[0-9]+)? ?(?:[KMGT]i?B|B)", value, re.IGNORECASE):
+                raise LabError(f"{token} requires a memory size such as '120 GB'")
+            pairs[role] = value
+        elif role == "profile":
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:,[A-Za-z0-9][A-Za-z0-9_-]*)*", value):
+                raise LabError(f"{token} requires a comma-separated list of profile names")
+            pairs[role] = value
         else:
-            flags.extend([flag, shlex.quote(str(pairs[role]))])
-    if extra:
-        flags.append(extra)
-    base = spec["entrypoints"][entry]
-    return f"cd {shlex.quote(code_root(cfg, spec))} && {base} " + " ".join(flags)
+            raise LabError(f"{token} has no input validation rule")
+    for role in required:
+        if role not in pairs:
+            raise LabError(f"missing --{role.replace('_', '-')} (required for {args.action})")
+    pairs.update({role: True for role in forced})
+    return action["entry"], pairs
 
 
-def parse_pairs(argv: list[str], spec: dict) -> tuple[dict[str, str], str]:
-    bools = set(spec.get("booleans", []))
-    roles = set(spec.get("roles", {}))
-    pairs, extra, i = {}, "", 0
-    while i < len(argv):
-        k = argv[i]
-        if not k.startswith("--"):
-            die(f"unexpected argument: {k}")
-        key = k[2:].replace("-", "_")
-        if key == "extra":
-            i += 1
-            extra = argv[i] if i < len(argv) else ""
-        elif key in bools:
-            pairs[key] = "1"
-        elif key in roles:
-            i += 1
-            if i >= len(argv):
-                die(f"--{k} needs a value")
-            pairs[key] = argv[i]
-        else:
-            die(f"unknown option {k}; roles: {', '.join(sorted(roles))}; or use --extra")
-        i += 1
-    return pairs, extra
+def pipeline_request(cfg, spec, snapshot, request, entry, pairs):
+    argv = list(spec["entrypoints"][entry])
+    flags = set(snapshot["capabilities"].get(entry, []))
+    for role, value in pairs.items():
+        flag = next((f for f in spec["roles"][role] if f in flags and FLAG.fullmatch(f)), None)
+        if not flag:
+            raise LabError(f"pipeline entrypoint {entry} does not support the {role} role")
+        argv.append(flag)
+        if value is not True:
+            argv.append(value)
+    output = pairs.get("results") or pairs["outdir"]
+    digest = hashlib.sha256(output.encode()).hexdigest()[:20]
+    launch = str(PurePosixPath(cfg["LAB_WORK_ROOT"]) / spec["pipeline"] / digest)
+    return dict(
+        request, argv=argv, expected={key: snapshot[key] for key in ("files", "git_head")},
+        pipeline=spec["pipeline"], output=output, launch=launch,
+        write=[value for role, value in pairs.items() if role in OUTPUT_ROLES],
+        reads=[[value, role] for role, value in pairs.items() if role in {"fastq", "reference_bundle"}],
+    )
 
 
-def cmd_plan(args: argparse.Namespace) -> None:
-    cfg, spec = load_config(), load_spec()
-    ensure_fresh(cfg, spec)
-    snap = json.loads(SNAP.read_text()) if SNAP.exists() else die("no snapshot; run refresh")
-    pairs, extra = parse_pairs(args.rest, spec)
-    print(build_command(cfg, spec, snap, args.action, pairs, extra))
-
-
-def cmd_run(args: argparse.Namespace) -> None:
-    cfg, spec = load_config(), load_spec()
-    ensure_fresh(cfg, spec)
-    snap = json.loads(SNAP.read_text()) if SNAP.exists() else die("no snapshot; run refresh")
-    pairs, extra = parse_pairs(args.rest, spec)
-    cmd = build_command(cfg, spec, snap, args.action, pairs, extra)
-    print(f"[adapt] {cmd}", file=sys.stderr)
-    p = remote(cfg, cmd)
-    sys.stdout.write(p.stdout or "")
-    sys.stderr.write(p.stderr or "")
-    sys.exit(p.returncode)
-
-
-def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("refresh")
-    chk = sub.add_parser("check")
-    chk.add_argument("--deep", action="store_true", help="also re-read --help and compare flags")
-    sub.add_parser("flags")
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("refresh", help="review the current pipeline and store its capabilities privately")
+    check = sub.add_parser("check")
+    check.add_argument("--deep", action="store_true")
+    flags = sub.add_parser("flags")
+    flags.add_argument("--help-text", action="store_true")
     for name in ("plan", "run"):
-        p = sub.add_parser(name)
-        p.add_argument("action")
-        p.add_argument("rest", nargs=argparse.REMAINDER)
-    args = ap.parse_args()
-    {"refresh": cmd_refresh, "check": cmd_check, "flags": cmd_flags,
-     "plan": cmd_plan, "run": cmd_run}[args.cmd](args)
+        command = sub.add_parser(name)
+        command.add_argument("action")
+        command.add_argument("rest", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    cfg, spec = load_config(), json.loads(SPEC.read_text())
+    probe = {"code": cfg[spec["code_var"]], "files": spec["files"]}
+    if args.cmd == "flags":
+        snapshot = load_snapshot(cfg, spec)
+        for entry, flags in snapshot["capabilities"].items():
+            print(f"== {entry}")
+            if args.help_text:
+                help_text = snapshot.get("help", {}).get(entry)
+                print(help_text or (SKILL_DIR / "references/generated" / f"help_{entry}.txt").read_text())
+            else:
+                print("\n".join(flags))
+        return 0
+
+    if args.cmd in ("plan", "run"):
+        entry, pairs = validated_args(args, spec, cfg)
+    cluster = Cluster(cfg)
+    current = live_hashes(cluster, probe)
+    if args.cmd == "refresh":
+        refresh(cluster, cfg, spec, probe, current)
+        return 0
+    snapshot = load_snapshot(cfg, spec)
+    if not matches(snapshot, probe, current, cluster):
+        raise LabError("DRIFT: reviewed pipeline hashes do not match; run refresh and review flags --help-text")
+    if args.cmd == "check":
+        if args.deep and capabilities(live_help(cluster, probe, current, spec)) != snapshot["capabilities"]:
+            raise LabError("DRIFT: pipeline help changed; run refresh and review flags --help-text")
+        print(f"OK: {spec['pipeline']} matches reviewed snapshot ({current['git_head']})")
+        return 0
+
+    request = pipeline_request(cfg, spec, snapshot, probe, entry, pairs)
+    status = cluster.remote(dict(request, mode="plan" if args.cmd == "plan" else "pipeline"))
+    if args.cmd == "plan" and not status.returncode:
+        print(shlex.join([sys.executable, str(Path(__file__).absolute()), "run", args.action, *args.rest]))
+    return status.returncode
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        sys.exit(main())
+    except (LabError, OSError, ValueError, KeyError) as error:
+        sys.exit(f"ERROR: {error}")

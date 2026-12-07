@@ -7,114 +7,58 @@ description: "共享版 med.thu CUT&RUN/CUT&Tag/ChIP-seq 流程：使用维护�
 
 维护者的 `/home/machicheng/CUTnRUN` 与 conda 环境只读；你的结果只能写自己的目录。
 
-> 路径约定：下面用 `$SKROOT` 表示 skill 安装根。DSH 是 `$HOME/.dsh/skills`，Codex 是 `$HOME/.codex/skills`；先 `export SKROOT=...`。
+> 路径约定：下面用 `$SKROOT` 表示 skill 安装根。DSH 是 `$HOME/.dsh/skills`，Codex 是 `$HOME/.codex/skills`。
 
-## 0. 使用前
+## 使用前
 
 ```bash
-source $SKROOT/med-pod-exec-lab/scripts/lab_config.sh
-bash $SKROOT/med-pod-exec-lab/scripts/check_remote_env.sh
-python3 $SKROOT/cutrun-pipeline-lab/scripts/pipeline_adapt.py check
+source "$SKROOT/med-pod-exec-lab/scripts/lab_config.sh"
+ADAPTER="$SKROOT/cutrun-pipeline-lab/scripts/pipeline_adapt.py"
+bash "$SKROOT/med-pod-exec-lab/scripts/check_remote_env.sh"
+python3 "$ADAPTER" check --deep
 ```
 
-全 PASS 且 drift `OK` 再继续。`DRIFT` 时先 `refresh` 看 `references/generated/help.txt`。
+自检通过后在本机使用 `plan` 与 `run`。如遇 `DRIFT`，核对维护者更新后用 `refresh` 刷新快照，并查看 `flags --help-text`。输出和 work 使用本人项目。核对用户授权、真实集群身份和路径后再写入。
 
-## 0.1 自适应命令（推荐）
+## FASTQ、参考包和 manifest
 
 ```bash
-source $SKROOT/med-pod-exec-lab/scripts/lab_config.sh
-PROJ=my_cutrun
-RES="$LAB_RESULTS_ROOT/$PROJ/results"; WORK="$LAB_WORK_ROOT/$PROJ"
-# init
-CMD=$(python3 $SKROOT/cutrun-pipeline-lab/scripts/pipeline_adapt.py plan init \
-  --fastq /home/$LAB_CLUSTER_USER/lab-data/cutrun \
-  --outdir "$RES" --species hg38 --assay cutrun)
-lab_exec -- "$CMD"
-# run（核对 manifest 后）
-CMD=$(python3 $SKROOT/cutrun-pipeline-lab/scripts/pipeline_adapt.py plan run \
-  --fastq /home/$LAB_CLUSTER_USER/lab-data/cutrun \
-  --outdir "$RES" --species hg38 --assay cutrun \
+RES="$LAB_RESULTS_ROOT/project-cutrun"
+cut_args=(--fastq "/home/$LAB_CLUSTER_USER/lab-data/cutrun"
+          --outdir "$RES" --species hg38 --assay cutrun)
+python3 "$ADAPTER" plan init "${cut_args[@]}"
+python3 "$ADAPTER" run init "${cut_args[@]}"
+```
+
+核对 `$RES/_automation/inputs/manifest.csv` 中的 `igg`、`is_igg`、`group` 和 `replicate`。先在获准目录 `run preview`，查看 `$RES/_automation/preflight_*.json`。正式流程使用冻结参考包。
+
+```bash
+python3 "$ADAPTER" run preview "${cut_args[@]}"
+python3 "$ADAPTER" run run "${cut_args[@]}" \
   --reference-bundle "$LAB_REFERENCE/CUTnRUN/hg38_20261102_v1/reference_bundle.json" \
-  --profile conda,par --resume --background)
-lab_exec -- "$CMD"
+  --profile conda,par --resume --background
 ```
 
-`plan` 先比对代码 hash（变更则自动 refresh），再用角色别名适配当前 flag；下游用 `plan downstream --results "$RES" --species hg38 --threads 8 --peak-jobs 4 --tier standard`。
+mm39 使用 `$LAB_REFERENCE/CUTnRUN/mm39_20261102_v1/reference_bundle.json`。保持参考包及其绝对路径可读。无 IgG/Input 的探索性分析由使用者明确选择 `--allow-no-control true`，记录限制。
 
-## 1. 目录与环境
+## 下游
 
 ```bash
-PROJ=my_cutrun
-RES="$LAB_RESULTS_ROOT/$PROJ/results"
-WORK="$LAB_WORK_ROOT/$PROJ"
-mkdir -p "$RES" "$WORK"
-export TMPDIR="$LAB_SCRATCH/$PROJ"
-export NXF_HOME="$LAB_WORK_ROOT/nextflow"
-export PATH="$(dirname "$LAB_NEXTFLOW"):$LAB_CONDA_BIN:$LAB_CHIPSEQ_ENV/bin:$PATH"
+python3 "$ADAPTER" run downstream --results "$RES" --species hg38 \
+  --threads 8 --peak-jobs 4 --tier standard --resume
 ```
 
-## 2. FASTQ → 全流程
+`09_downstream/` 会写入目标结果目录。要分析维护者的结果，复制获准使用的阶段产物到自己的结果目录。HOMER 环境使用共享只读安装。
 
-```bash
-cd "$LAB_CODE_CUT/pipelines/chipseq_auto_nf"
-
-# 1) manifest
-bash run_auto_chipseq.sh --fastq-dir /home/$LAB_CLUSTER_USER/lab-data/cutrun \
-  --species hg38 --assay cutrun --outdir "$RES" --init-only
-# 2) 人工核对 $RES/_automation/inputs/manifest.csv 的 igg/is_igg/group/replicate
-# 3) preview
-bash run_auto_chipseq.sh --fastq-dir /home/$LAB_CLUSTER_USER/lab-data/cutrun \
-  --species hg38 --assay cutrun --outdir "$RES" --preview
-# 4) 正式
-bash run_auto_chipseq.sh --fastq-dir /home/$LAB_CLUSTER_USER/lab-data/cutrun \
-  --species hg38 --assay cutrun --outdir "$RES" \
-  --reference-bundle "$LAB_REFERENCE/CUTnRUN/hg38_20261102_v1/reference_bundle.json" \
-  --background --resume --profile conda,par --max-cpus 24 --max-memory "120 GB"
-```
-
-不要日常用 `--skip-preflight`。preflight 报告在 `$RES/_automation/preflight_*.json`。
-
-**固定参考包（2026-11-02 起）**：`--reference-bundle` 使用不可变 hg38/mm39 参考，推荐每次显式传，便于复现：
-
-```bash
---reference-bundle "$LAB_REFERENCE/CUTnRUN/hg38_20261102_v1/reference_bundle.json"
-# mm39: "$LAB_REFERENCE/CUTnRUN/mm39_20261102_v1/reference_bundle.json"
-```
-
-bundle JSON 内嵌绝对路径并被 sha256 锁定：不要编辑；搬家要整目录搬并保留旧路径软链。
-
-## 3. 只重跑下游（自己的结果）
-
-```bash
-cd "$LAB_CODE_CUT/pipelines/chipseq_auto_nf"
-bash run_downstream.sh --results-dir "$RES" --species hg38 \
-  --threads 8 --peak-jobs 4 --resource-tier standard --resume
-```
-
-输出固定在 `$RES/09_downstream/`。`--no-resume` 强制重算。
-
-## 4. 下游输入是维护者的结果（只读）
-
-`run_downstream.sh` 会写 `<results>/09_downstream`，不能直接指向 `/home/machicheng`。做法：在自己的目录建镜像树（软链 `05_tracks`、`06_peaks` 等 stage 目录，只复制/重建需要的），再对镜像跑下游。不要修改维护者目录。
-
-## 5. 验收
+## 验收
 
 - `09_downstream/module_status_summary.json` 的 `counts` 与 `required_failures`；
 - `run_report.html`、`qc_metrics.tsv`；
 - exit 42 = SKIP；
 - `status: PASS` 仍可能有 optional FAIL，必须看 counts；
-- n=1 时只能说描述性结论。
-
-## 权限与坑
-
-- 只读 conda/代码：不要安装包、不要写 `__pycache__`。
-- `TMPDIR`/`NXF_HOME` 必须指自己的目录；不要共用 `/tmp/cutrun-nextflow`。
-- 多用户 pod 上不要 `pkill` 关键词，只用精确 PID。
-- HOMER 需要 `PATH`+`PERL5LIB` 指向 `$LAB_CHIPSEQ_ENV/share/homer/bin`（`run_downstream` 会处理，手工直调时自己设）。
-- 维护者代码更新后 `pipeline_adapt.py refresh`，用 `plan` 重新生成命令；新 flag 用 `--extra` 透传。
+- n=1 时报告描述性结论。
 
 ## 参考
 
-- [references/pipeline-contract.md](references/pipeline-contract.md)
-- [references/shared-pitfalls.md](references/shared-pitfalls.md)
-- `references/generated/help.txt`（由 `pipeline_adapt.py refresh` 生成）
+- [流程约定](references/pipeline-contract.md)
+- [共享环境和续跑](references/shared-pitfalls.md)

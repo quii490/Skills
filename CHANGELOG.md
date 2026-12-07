@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-07 Security hardening
+
+- Bound Pod execution to authenticated identity and verified non-root security settings.
+- Confined pipeline outputs and caches to checked user paths. Removed raw argument tails and required explicit snapshot refresh on drift.
+- Replaced privileged Helm submission with direct unprivileged Jobs using PVCs and an existing imagePullSecret.
+- Replaced recursive install upgrades with private backups. Removed shell evaluation of configuration and arbitrary cleanup.
+- Added offline regression tests for the installed entrypoints.
+
 ## 2026-12-07
 
 - Documentation/security: removed personal-account examples; added an explicit "never `su -` another person" policy and dedicated-test-account requirement.

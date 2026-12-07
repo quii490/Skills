@@ -7,83 +7,40 @@ description: "共享版 med.thu bulk ATAC-seq 流程：使用维护者只读代�
 
 维护者的 `/home/machicheng/ATAC-seq/pipeline_final` 与 conda 环境只读；结果写自己的目录。
 
-> 路径约定：下面用 `$SKROOT` 表示 skill 安装根。DSH 是 `$HOME/.dsh/skills`，Codex 是 `$HOME/.codex/skills`；先 `export SKROOT=...`。
+> 路径约定：下面用 `$SKROOT` 表示 skill 安装根。DSH 是 `$HOME/.dsh/skills`，Codex 是 `$HOME/.codex/skills`。
 
-## 0. 使用前
-
-```bash
-source $SKROOT/med-pod-exec-lab/scripts/lab_config.sh
-bash $SKROOT/med-pod-exec-lab/scripts/check_remote_env.sh
-python3 $SKROOT/atacseq-pipeline-lab/scripts/pipeline_adapt.py check
-```
-
-全 PASS + drift `OK` 再继续；`DRIFT` 时先 `refresh` 看 `references/generated/help.txt`。
-
-## 0.1 自适应命令（推荐）
+## 使用前
 
 ```bash
-source $SKROOT/med-pod-exec-lab/scripts/lab_config.sh
-PROJ=my_atac
-RES="$LAB_RESULTS_ROOT/$PROJ/results"; WORK="$LAB_WORK_ROOT/$PROJ"
-CMD=$(python3 $SKROOT/atacseq-pipeline-lab/scripts/pipeline_adapt.py plan init \
-  --fastq /home/$LAB_CLUSTER_USER/lab-data/atac \
-  --outdir "$RES" --species hg38)
-lab_exec -- "$CMD"
-# 编辑 samplesheet/contrasts 后：
-CMD=$(python3 $SKROOT/atacseq-pipeline-lab/scripts/pipeline_adapt.py plan run \
-  --fastq /home/$LAB_CLUSTER_USER/lab-data/atac \
-  --outdir "$RES" --species hg38 --preset quick --resume --background)
-lab_exec -- "$CMD"
+source "$SKROOT/med-pod-exec-lab/scripts/lab_config.sh"
+ADAPTER="$SKROOT/atacseq-pipeline-lab/scripts/pipeline_adapt.py"
+bash "$SKROOT/med-pod-exec-lab/scripts/check_remote_env.sh"
+python3 "$ADAPTER" check --deep
 ```
 
-`plan` 先比对代码 hash（变更则自动 refresh），再按当前 help 解析 `--outdir`、`--preset` 等角色；下游用 `plan downstream --outdir "$RES" --species hg38 --levels both`。
+自检通过后在本机使用 `plan` 与 `run`。如遇 `DRIFT`，核对维护者更新后用 `refresh` 刷新快照，并查看 `flags --help-text`。输出和 work 使用本人项目。核对用户授权、真实集群身份和路径后再写入。
 
-## 1. 目录与环境
+## 初始化和分析
 
 ```bash
-PROJ=my_atac
-RES="$LAB_RESULTS_ROOT/$PROJ/results"
-WORK="$LAB_WORK_ROOT/$PROJ"
-mkdir -p "$RES" "$WORK"
-export TMPDIR="$LAB_SCRATCH/$PROJ"
-export NXF_HOME="$LAB_WORK_ROOT/nextflow"
-export PATH="$(dirname "$LAB_NEXTFLOW"):$LAB_CONDA_BIN:$LAB_CHIPSEQ_ENV/bin:$PATH"
+RES="$LAB_RESULTS_ROOT/project-atac"
+atac_args=(--fastq "/home/$LAB_CLUSTER_USER/lab-data/atac"
+           --outdir "$RES" --species hg38)
+python3 "$ADAPTER" plan init "${atac_args[@]}"
+python3 "$ADAPTER" run init "${atac_args[@]}"
 ```
 
-## 2. FASTQ → 全流程
+核对 `$RES/_automation/inputs/` 中的 `samplesheet.csv` 和 `contrasts.csv` 后再跑上游。用 quick 跑小规模自检，standard 包含 HOMER，full 启用更多模块。
 
 ```bash
-cd "$LAB_CODE_ATAC"
-
-# 1) 设计文件
-bash run_auto_atacseq.sh --fastq-dir /home/$LAB_CLUSTER_USER/lab-data/atac \
-  --species hg38 --outdir "$RES" --init-only
-# 编辑 $RES/_automation/inputs/{samplesheet.csv,contrasts.csv}
-# 2) 正式（quick 先试；standard 含 HOMER；full 最慢）
-bash run_auto_atacseq.sh --fastq-dir /home/$LAB_CLUSTER_USER/lab-data/atac \
-  --species hg38 --outdir "$RES" --preset quick \
-  --background --resume --max-cpus 24 --max-memory "120 GB"
+python3 "$ADAPTER" run run "${atac_args[@]}" --preset quick \
+  --background --resume --max-cpus 24 --max-mem "120 GB"
+python3 "$ADAPTER" run downstream --outdir "$RES" --species hg38 --levels both
 ```
 
-`--preset` 决定模块；`--run-motif true|false` 等显式开关优先于 preset。先跑 quick 确认链路，再按需要 standard/full。
+下游会更新 `$RES/08_downstream`。复用共享结果时把所需产物复制到自己独立的结果目录。
 
-## 3. 只重跑下游（自己的结果）
-
-```bash
-bash run_auto_atacseq.sh --mode downstream --outdir "$RES" --species hg38 --levels both
-
-# 或参数更全的 wrapper
-bash scripts/run_atac_downstream_only.sh --result-dir "$RES" --species hg38 --levels both \
-  --output-layout standard --label-top-n 40
-```
-
-`--mode downstream` 会写 `$RES/08_downstream`；不要指向维护者目录。
-
-## 4. 下游输入是维护者的结果（只读）
-
-下游会写 `<results>/08_downstream`。要用维护者的结果，先把需要的 stage 目录复制/软链到自己的 `RES`，再跑下游；不要原地写。
-
-## 5. 验收
+## 验收
 
 - `00_refcheck/refcheck.ok`；
 - `03_qc/qc_pass_fail.tsv`：样本级 PASS/WARN/FAIL；
@@ -91,16 +48,7 @@ bash scripts/run_atac_downstream_only.sh --result-dir "$RES" --species hg38 --le
 - `QC_REPORT.md`、`pipeline_report.html`；
 - `--init-only`/design 未完成时 exit 0/3 的语义不同，必须读日志。
 
-## 权限与坑
-
-- 只读代码/conda/参考；不要 `conda install`，不要写 `__pycache__`。
-- `TMPDIR`/`NXF_HOME` 指自己目录；launch 目录不要共用。
-- ATAC resume：launch 目录按 outdir 固定，`-name` 每次唯一；不要用别人的 outdir。
-- QC FAIL 是样本级，不是流程失败。
-- 维护者代码更新后 `pipeline_adapt.py refresh`，用 `plan` 重新生成命令；新 flag 用 `--extra` 透传。
-
 ## 参考
 
-- [references/pipeline-contract.md](references/pipeline-contract.md)
-- [references/shared-pitfalls.md](references/shared-pitfalls.md)
-- `references/generated/help.txt`（由 `pipeline_adapt.py refresh` 生成）
+- [流程约定](references/pipeline-contract.md)
+- [共享环境和续跑](references/shared-pitfalls.md)

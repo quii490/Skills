@@ -1,0 +1,120 @@
+# Administrator example for Kubernetes 1.30+. Replace all example names,
+# both numeric identities and the image digest before evaluating on a test namespace.
+# PVCs, the image-pull Secret and the approved compute Pod are provisioned separately.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: zhaoslab-lab-example
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: personal-analysis
+  namespace: zhaoslab-lab-example
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["get", "create"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    resourceNames: ["example-home", "example-library", "example-input"]
+    verbs: ["get"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: personal-analysis
+  namespace: zhaoslab-lab-example
+subjects:
+  - kind: User
+    name: lab-example
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: personal-analysis
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: lab-example-workload
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  validations:
+    - expression: >-
+        has(object.spec.securityContext) &&
+        has(object.spec.securityContext.runAsUser) && object.spec.securityContext.runAsUser == 32101 &&
+        has(object.spec.securityContext.runAsGroup) && object.spec.securityContext.runAsGroup == 32101 &&
+        (!has(object.spec.securityContext.fsGroup) || object.spec.securityContext.fsGroup == 32101) &&
+        (!has(object.spec.securityContext.supplementalGroups) ||
+          object.spec.securityContext.supplementalGroups.all(g, g == 32101))
+      message: "The Pod UID and groups must match the namespace's assigned Linux identity."
+    - expression: >-
+        has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken &&
+        (!has(object.spec.serviceAccountName) || object.spec.serviceAccountName == 'default') &&
+        (!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) &&
+        (!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0) &&
+        (!has(object.spec.imagePullSecrets) ||
+          object.spec.imagePullSecrets.all(s, s.name == 'example-harbor-pull'))
+      message: "Use the namespace's uncredentialed default ServiceAccount and approved pull Secret."
+    - expression: >-
+        !has(object.spec.volumes) ||
+        object.spec.volumes.all(v,
+          (v.name == 'tmp' && has(v.emptyDir)) ||
+          (has(v.persistentVolumeClaim) && (
+            (v.name == 'home' && v.persistentVolumeClaim.claimName == 'example-home') ||
+            (v.name == 'lab-share' && v.persistentVolumeClaim.claimName == 'example-library' &&
+              has(v.persistentVolumeClaim.readOnly) && v.persistentVolumeClaim.readOnly) ||
+            (v.name == 'lab-input' && v.persistentVolumeClaim.claimName == 'example-input' &&
+              has(v.persistentVolumeClaim.readOnly) && v.persistentVolumeClaim.readOnly)
+          )))
+      message: "Use approved personal and read-only PVCs, or the Pod's private temporary volume."
+    - expression: >-
+        object.spec.containers.all(c,
+          c.image in ['base.med.thu/lab/analysis@sha256:0000000000000000000000000000000000000000000000000000000000000000'] &&
+          has(c.securityContext) &&
+          has(c.securityContext.readOnlyRootFilesystem) && c.securityContext.readOnlyRootFilesystem &&
+          (!has(c.securityContext.runAsUser) || c.securityContext.runAsUser == 32101) &&
+          (!has(c.securityContext.runAsGroup) || c.securityContext.runAsGroup == 32101) &&
+          (!has(c.envFrom) || size(c.envFrom) == 0) &&
+          (!has(c.env) || c.env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef))) &&
+          (!has(c.volumeDevices) || size(c.volumeDevices) == 0) &&
+          (!has(c.volumeMounts) || c.volumeMounts.all(m,
+            (!has(m.subPath) || m.subPath == '') &&
+            (!has(m.subPathExpr) || m.subPathExpr == '') &&
+            ((m.name == 'tmp' && m.mountPath == '/tmp') ||
+             (m.name == 'home' && m.mountPath == '/home/lab-example') ||
+             (m.name == 'lab-share' && m.mountPath == '/home/machicheng' &&
+               has(m.readOnly) && m.readOnly) ||
+             (m.name == 'lab-input' && m.mountPath == '/mnt/data1/lanPublic/input' &&
+               has(m.readOnly) && m.readOnly)))))
+      message: "Use approved images and fixed mount paths, with no application access to Secrets."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: lab-example-workload
+spec:
+  policyName: lab-example-workload
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: zhaoslab-lab-example
