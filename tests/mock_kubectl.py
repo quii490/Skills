@@ -102,6 +102,10 @@ def main():
                     del mount["readOnly"]
             if scenario == "mutated-job":
                 spec["containers"][0]["securityContext"]["privileged"] = True
+            elif scenario == "mutated-job-env":
+                spec["containers"][0]["env"] = [{"name": "UNEXPECTED_ENV", "value": "fixture"}]
+            elif scenario == "mutated-job-env-from":
+                spec["containers"][0]["envFrom"] = [{"configMapRef": {"name": "fixture"}}]
     else:
         sys.exit("mock received unexpected operation")
     print(json.dumps(output))

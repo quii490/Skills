@@ -82,6 +82,7 @@
   "code_root": "/home/machicheng/CUTnRUN",
   "files": {
     "pipelines/chipseq_auto_nf/main.nf": "a4a1f2162a20ba875207ad4c9da881943a0e5a41d32ea3469f2d8f071b0f6961",
+    "pipelines/chipseq_auto_nf/nextflow.config": "4557173f74ca1af15a7c900e112685feb5ec9b17d2276827f2e30ff458a18035",
     "pipelines/chipseq_auto_nf/run_auto_chipseq.sh": "73c75c2e8d3dbbee77f8f324e1364bebf7ece4298454178ba0295ed31f1d3a52",
     "pipelines/chipseq_auto_nf/run_downstream.sh": "73dc8e8b69c754ca57700ea7a966e753e062155837f2c4c6b96a9d405649ab65",
     "pipelines/chipseq_auto_nf/run_pipeline.sh": "692dd3a5c5580b0ca4b808af266a0048039d4ec6d0fc31a6c2e4d6e162704460"

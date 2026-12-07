@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+from contextlib import redirect_stdout
+from io import StringIO
 import os
 from pathlib import Path
 import shlex
@@ -159,6 +161,16 @@ class InstalledSkills(unittest.TestCase):
                 self.assertEqual(self.records()[-1]["payload"]["mode"], "pipeline")
         self.assertEqual(len(list((self.cfg.parent / "adapt").glob("*.json"))), 3)
 
+    def test_installed_snapshots_cover_every_required_file(self):
+        for skill in ("rnaseq", "cutrun", "atacseq"):
+            with self.subTest(skill=skill):
+                refs = self.skills / f"{skill}-pipeline-lab/references"
+                spec = json.loads((refs / "adapt_spec.json").read_text())
+                snapshot = json.loads((refs / "code_snapshot.json").read_text())
+                self.assertEqual(set(snapshot["files"]), set(spec["files"]))
+                for checksum in snapshot["files"].values():
+                    self.assertRegex(checksum, r"^[a-f0-9]{64}$")
+
     def test_pipeline_never_uses_cached_flags_after_verification_failure(self):
         self.result(self.adapter("rnaseq", "refresh"))
         args = ["run", "run", "--fastq", "/home/tester/reads",
@@ -200,6 +212,16 @@ class InstalledSkills(unittest.TestCase):
         creates = [row["command"] for row in self.records() if row.get("command", [None])[0] == "create"]
         self.assertEqual(len(creates), 1)
         self.assertIn("--dry-run=server", creates[0])
+
+    def test_gpu_stops_before_submit_when_admission_injects_environment(self):
+        args = self.gpu_fixture()
+        for scenario in ("mutated-job-env", "mutated-job-env-from"):
+            with self.subTest(scenario=scenario):
+                self.rejected(self.gpu("submit", *args, scenario=scenario),
+                              "admission added environment variables or sources")
+        creates = [row["command"] for row in self.records() if row.get("command", [None])[0] == "create"]
+        self.assertEqual(len(creates), 2)
+        self.assertTrue(all("--dry-run=server" in call for call in creates))
 
 
 class LocalGuards(unittest.TestCase):
@@ -243,6 +265,43 @@ class LocalGuards(unittest.TestCase):
             self.assertEqual(remote_guard.read_only(self.root, [(self.root, True)]), self.root)
             with self.assertRaisesRegex(ValueError, "read-only mount"):
                 remote_guard.read_only(self.root, [(self.root, True), (self.root / "nested", False)])
+
+    def test_environment_check_finds_conda_tools_under_bin(self):
+        home = self.root / "home"
+        home.mkdir()
+        shared = self.root / "shared"
+        cfg = lab_runtime.validate_config({"LAB_CLUSTER_USER": "tester", "LAB_CODE_ROOT": str(shared)})
+        cfg.update(LAB_HOME=str(home), LAB_WORK_ROOT=str(home / "work"),
+                   LAB_RESULTS_ROOT=str(home / "results"), LAB_SCRATCH=str(home / "scratch"),
+                   LAB_CONDA_BIN=str(shared / "conda/bin"))
+        for key in ("LAB_CODE_RNA", "LAB_CODE_CUT", "LAB_CODE_ATAC"):
+            Path(cfg[key]).mkdir(parents=True)
+        nextflow = Path(cfg["LAB_NEXTFLOW"])
+        nextflow.parent.mkdir(parents=True)
+        nextflow.touch(mode=0o700)
+        for key, executable in (("LAB_UPSTREAM_ENV", "STAR"), ("LAB_DOWNSTREAM_ENV", "Rscript"),
+                                ("LAB_CHIPSEQ_ENV", "bowtie2")):
+            bin_path = Path(cfg[key]) / "bin"
+            bin_path.mkdir(parents=True)
+            (bin_path / executable).touch(mode=0o700)
+        for species in ("hg38", "mm39"):
+            bundle = Path(cfg["LAB_REFERENCE"]) / "CUTnRUN" / f"{species}_20261102_v1"
+            bundle.mkdir(parents=True)
+            (bundle / "reference_bundle.json").write_text("{}")
+        request = {"cfg": cfg, "mode": "check", "uid": self.uid, "gid": os.getgid()}
+        umask = os.umask(0o077)
+        try:
+            with mock.patch.multiple(remote_guard, verify_identity=mock.DEFAULT, mount_table=mock.DEFAULT,
+                                     write_directory=mock.DEFAULT), mock.patch.object(
+                                         remote_guard, "read_only", side_effect=lambda path, mounts: path.resolve(strict=True)):
+                with redirect_stdout(StringIO()) as output:
+                    remote_guard.main(request)
+                self.assertEqual(output.getvalue().strip(), "REMOTE_ENV_READY")
+                nextflow.chmod(0o600)
+                with self.assertRaisesRegex(ValueError, "cannot execute"):
+                    remote_guard.main(request)
+        finally:
+            os.umask(umask)
 
     def test_pipeline_plan_checks_paths_without_creating_dirs(self):
         fake_home = self.root / "member"

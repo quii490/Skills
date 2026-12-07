@@ -128,6 +128,8 @@ def verify_admission(expected, admitted):
     for key in ("image", "command", "args"):
         if actual_container.get(key) != sent_container[key]:
             raise LabError(f"admission changed the Job's {key}")
+    if actual_container.get("env") or actual_container.get("envFrom"):
+        raise LabError("admission added environment variables or sources to the Job")
     actual_mounts = [dict(mount, readOnly=mount.get("readOnly", False))
                      for mount in actual_container.get("volumeMounts", [])]
     sent_mounts = [dict(mount, readOnly=mount.get("readOnly", False))

@@ -197,9 +197,10 @@ def main(request):
             write_dir(path, missing_ok=True)
         if mode == "check":
             for key, exe in (("LAB_UPSTREAM_ENV", "STAR"), ("LAB_DOWNSTREAM_ENV", "Rscript"),
-                             ("LAB_CHIPSEQ_ENV", "bowtie2"), ("LAB_NEXTFLOW", "")):
-                path = read_only(Path(cfg[key]) / exe, mount_info)
+                             ("LAB_CHIPSEQ_ENV", "bowtie2")):
+                path = read_only(Path(cfg[key]) / "bin" / exe, mount_info)
                 require(os.access(path, os.X_OK), f"cannot execute {path}")
+            require(os.access(cfg["LAB_NEXTFLOW"], os.X_OK), f"cannot execute {cfg['LAB_NEXTFLOW']}")
             for bundle in ("hg38", "mm39"):
                 read_only(Path(cfg["LAB_REFERENCE"]) / "CUTnRUN" / f"{bundle}_20261102_v1/reference_bundle.json",
                           mount_info)

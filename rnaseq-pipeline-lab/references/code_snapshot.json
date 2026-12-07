@@ -203,9 +203,11 @@
   "code_root": "/home/machicheng/RNA-seq/Pipeline/rnaseq",
   "files": {
     "rnaseq-downstream/run_downstream.R": "2c9b6194ab4028a07f8de70cd86f6a2ee3d5f5c80e258f9f6c085e9fdd44fd12",
+    "rnaseq/conf/paths.env": "3aab41c7f84956d67829c8848463c4b7bc0dc3c95e6d0ab30fb21d5ab129a55b",
     "rnaseq/main.nf": "2b5e58f80cc225e5043e672cd08539027dbeda208185c15f265792050e8033ad",
     "rnaseq/nextflow.config": "5027b21f69fc9644256b30611687cc7d54a7f320410c2ec25df98fba08ee0e93",
-    "rnaseq/run_auto_rnaseq.sh": "a2c169db5037f7faf050616a2d6aad60892abc46b0ecd6ac78a44380e69df105"
+    "rnaseq/run_auto_rnaseq.sh": "a2c169db5037f7faf050616a2d6aad60892abc46b0ecd6ac78a44380e69df105",
+    "rnaseq/run_pipeline.sh": "798e85c891c0ce5a238fb424a08b2e1a87692264ff8f21ddbc231a28f56992b4"
   },
   "git_head": "9158a8b4be18db006adbb1ae6b47af5fbaf28214",
   "pipeline": "rnaseq"

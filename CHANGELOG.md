@@ -2,6 +2,8 @@
 
 ## 2026-12-07 Security hardening
 
+- Fixed the remote preflight for standard Conda layouts and completed snapshot hashes for the reviewed RNA-seq and CUT&RUN revisions.
+- Made Job preflight reject environment variables or sources added by admission.
 - Bound Pod execution to authenticated identity and verified non-root security settings.
 - Confined pipeline outputs and caches to checked user paths. Removed raw argument tails and required explicit snapshot refresh on drift.
 - Replaced privileged Helm submission with direct unprivileged Jobs using PVCs and an existing imagePullSecret.
