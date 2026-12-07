@@ -73,10 +73,11 @@ lab_exec "$POD" -- "ps -eo pid,etime,args | grep 'job.s[h]' | grep -v grep"
 
 ## 6. 清理
 
-- 删自己的一次性脚本/日志/临时目录；
+- 先列出自己的一次性脚本/日志/临时目录（路径 + 大小），**等用户逐次确认后再删**；
+- **禁止 `rm -rf`、`rm -r`、通配符删除**；集群文件删除后很难找回；
 - 输出确认在 `$LAB_RESULTS_ROOT` / `$LAB_WORK_ROOT`；
 - 不要改维护者 `/home/machicheng` 下的任何文件（只读）；
-- 如果用了自己的 Helm release，按 med-gpu-job 的规则卸载，不要动别人的。
+- 如果用了自己的 Helm release，`helm uninstall` 也必须先问，且只卸载自己的 release。
 
 ## 权限模型
 
@@ -88,3 +89,5 @@ lab_exec "$POD" -- "ps -eo pid,etime,args | grep 'job.s[h]' | grep -v grep"
 | `/mnt/data1/lanPublic/input` | 只读公共输入 |
 
 需要写缓存时显式指向自己的目录：`TMPDIR=$LAB_SCRATCH`、`NXF_HOME=$LAB_WORK_ROOT/nextflow`、`R_USER_CACHE_DIR=$LAB_WORK_ROOT/.cache/R`。
+
+**账号红线**：`LAB_CLUSTER_USER` 必须是本人；禁止 `sudo`、root 业务命令、`su -` 其他任何账号；写入集群前先确认账号、namespace、绝对路径。

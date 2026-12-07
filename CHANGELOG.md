@@ -3,7 +3,8 @@
 ## 2026-12-07
 
 - Documentation/security: removed personal-account examples; added an explicit "never `su -` another person" policy and dedicated-test-account requirement.
-- No runtime behavior change; offline tests unchanged.
+- Added `SECURITY.md` and README rules: no root business commands, only own/approved directories, no `rm -rf` or recursive deletion, and explicit per-path approval for any delete/move/chmod.
+- `med-pod-exec-lab` and `med-gpu-job-lab` cleanup steps now require confirmation; no runtime behavior change; offline tests unchanged.
 
 ## 2026-11-13
 

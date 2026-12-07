@@ -86,12 +86,15 @@ Job 日志还会写到 `job.jobLogPath`（默认 `/home/<你>/joblog`）。pendi
 
 ## 5. 清理
 
+先确认结果已下载、日志已保存，并**向用户逐条确认**要卸载的 release 和要删除的临时 values；不要自行执行 `kubectl delete` 或 `helm uninstall`。
+
 ```bash
+# 经用户确认后：
 helm uninstall <release> -n "$LAB_NAMESPACE"
 bash $SKROOT/med-gpu-job-lab/scripts/render_values.sh --cleanup "$VALUES"
 ```
 
-确认 Job/Pod/Service/Ingress 都消失；不要卸载别人的 release。
+确认 Job/Pod/Service/Ingress 都消失；只卸载自己的 release。
 
 ## 坑
 
@@ -99,7 +102,7 @@ bash $SKROOT/med-gpu-job-lab/scripts/render_values.sh --cleanup "$VALUES"
 - `resources.cpu` 是 limit，request 上限 8；memory limit，request 上限 50Gi。
 - `nfs` 不要改；默认 Taurus 由管理员指定。
 - `imageCredentials.username` 同时决定 Job 运行用户和挂载 home；填错会看不到自己的数据。
-- 渲染文件含密码，只能放 `/private/tmp` 或自己的目录，600，用完删除。
+- 渲染文件含密码，只能放自己的目录或临时目录，600；用完后先问再删。
 - 共享集群 GPU 配额/排队与维护者无关；不要抢占别人的 GPU。
 
 ## 参考
