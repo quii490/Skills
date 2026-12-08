@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "common"))
 import lab_runtime
+import pipeline_adapt
 import project_runtime
 import remote_guard
 
@@ -296,6 +297,84 @@ class LocalGuards(unittest.TestCase):
         self.root = Path(self.fixture.name).resolve()
         self.uid = os.getuid()
 
+    def test_every_packaged_pipeline_matches_all_declared_roles(self):
+        import install
+        dirs = sorted(ROOT.glob("*-pipeline-lab"))
+        self.assertEqual({p.name for p in dirs}, {n for n in install.SKILLS if n.endswith("-pipeline-lab")})
+        for directory in dirs:
+            with self.subTest(skill=directory.name):
+                refs = directory / "references"
+                spec = json.loads((refs / "adapt_spec.json").read_text())
+                snapshot = json.loads((refs / "code_snapshot.json").read_text())
+                flags = pipeline_adapt.capabilities({
+                    entry: (refs / "generated" / f"help_{entry}.txt").read_text()
+                    for entry in spec["entrypoints"]})
+                self.assertEqual(flags, snapshot["capabilities"])
+                self.assertEqual(pipeline_adapt.interface_gaps(spec, flags), ([], []))
+
+    def test_implicit_and_optional_flag_drift(self):
+        refs = ROOT / "rnaseq-pipeline-lab/references"
+        spec = json.loads((refs / "adapt_spec.json").read_text())
+        flags = json.loads((refs / "code_snapshot.json").read_text())["capabilities"]
+        flags["downstream"].remove("--msigdb-allow-download")
+        flags["run"].remove("--no-resume")
+        flags["run"].remove("--align-only")
+        required, optional = pipeline_adapt.interface_gaps(spec, flags)
+        self.assertIn("downstream: --msigdb-allow-download", required)
+        self.assertIn("run: --no-resume", required)
+        self.assertIn("run: align_only", optional)
+
+    def test_design_view_has_fixed_paths_and_rejects_links(self):
+        request = dict(view="design", pipeline="cutrun")
+        project = self.root / "project"
+        path = project / "_automation/inputs/manifest.csv"
+        path.parent.mkdir(parents=True)
+        path.write_text("sample,group\nA,control\n")
+        (project / "unrelated.csv").write_text("private")
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(project_runtime.inspect(request, project, {}), 0)
+        tables = json.loads(output.getvalue())["current_design"]
+        self.assertEqual(list(tables), ["_automation/inputs/manifest.csv"])
+        self.assertEqual(next(iter(tables.values()))["csv"], path.read_text())
+        path.unlink()
+        path.symlink_to(project / "unrelated.csv")
+        with self.assertRaisesRegex(ValueError, "regular path"):
+            project_runtime.inspect(request, project, {})
+
+    def test_existing_design_is_not_a_new_initialization(self):
+        summary = dict(state="wrapper_completed", artifacts=[
+            dict(path="manifest.csv", bytes=42, new_or_changed=False)])
+        result = project_runtime.acceptance(summary, dict(pipeline="cutrun"), dict(plan=dict(action="init")))
+        self.assertEqual(result["state"], "evidence_missing_or_inherited")
+        summary["artifacts"][0]["new_or_changed"] = True
+        result = project_runtime.acceptance(summary, dict(pipeline="cutrun"), dict(plan=dict(action="init")))
+        self.assertEqual(result["state"], "design_created")
+
+    def test_cutrun_summary_cannot_hide_failures_or_incomplete_outputs(self):
+        path = self.root / "module_status_summary.json"
+        counts = dict(PASS=1, FAIL=0, RUNNING=0, SKIP=1)
+        valid = dict(status="PASS", counts=counts, module_count=2, required_failures=[],
+                     optional_failures=[], invalid_output_contracts=[])
+        def evaluate(data):
+            path.write_text(json.dumps(data))
+            item = dict(path=str(path), bytes=path.stat().st_size, new_or_changed=True)
+            try:
+                item["module_summary"] = project_runtime.cutrun_summary(path, self.root)
+            except ValueError:
+                item["module_summary"] = None
+            ledger = dict(path="module_status.tsv", bytes=10, new_or_changed=True, status_counts={"FAIL": 1})
+            return project_runtime.acceptance(dict(state="wrapper_completed", artifacts=[item, ledger]),
+                                              dict(pipeline="cutrun"), dict(plan=dict(action="downstream")))["state"]
+        self.assertEqual(evaluate(valid), "key_artifacts_verified")
+        for change in [dict(status="PARTIAL"), dict(status="INCOMPLETE"), dict(required_failures=["A"]),
+                       dict(optional_failures=["B"]), dict(invalid_output_contracts=["C"]),
+                       dict(counts=dict(counts, SKIP=0, FAIL=1)), dict(counts=dict(counts, PASS=0, SKIP=2)),
+                       dict(counts=dict(counts, SKIP=0, RUNNING=1))]:
+            with self.subTest(change=change):
+                self.assertEqual(evaluate(dict(valid, **change)), "module_review_required")
+        for data in [{}, None, dict(valid, counts={"PASS": "1"}), dict(valid, module_count=10)]:
+            self.assertEqual(evaluate(data), "invalid_module_summary")
+
     def test_paths_cannot_follow_directory_link_or_external_hardlink(self):
         owned = self.root / "work"
         owned.mkdir()
@@ -420,6 +499,19 @@ class LocalGuards(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "plan changed"):
                         remote_guard.main(dict(request, mode="pipeline", confirm="b" * 64))
                     self.assertFalse(output.exists())
+                    sample = reads / "example.fastq.gz"
+                    sample.write_bytes(b"synthetic")
+                    with self.assertRaisesRegex(ValueError, "plan changed"):
+                        remote_guard.main(dict(request, mode="pipeline", confirm=plan["plan_id"]))
+                    self.assertFalse(output.exists())
+                    with redirect_stdout(StringIO()) as revised:
+                        remote_guard.main(request)
+                    changed = json.loads(revised.getvalue())
+                    self.assertEqual(changed["input_revisions"][str(reads)]["files"], 1)
+                    sample.write_bytes(b"replaced")
+                    with self.assertRaisesRegex(ValueError, "plan changed"):
+                        remote_guard.main(dict(request, mode="pipeline", confirm=changed["plan_id"]))
+                    sample.unlink()
                     output.parent.mkdir()
                     output.symlink_to(reads)
                     with self.assertRaisesRegex(ValueError, "symlink or non-directory"):

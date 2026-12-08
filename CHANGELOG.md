@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-09 Review and onboarding
+
+- Bind plans to input tree metadata and explicit reference bundle checksums.
+- Check optional and implicit flags in deep checks and compare packaged entrypoint help in CI.
+- Add read-only design table inspection and advisory filesystem space in plans.
+- Reject incomplete CUT&RUN summaries and distinguish inherited designs from newly generated ones.
+- Document a first CUT&RUN session, supported controls, upgrade conditions and a common maintenance checklist.
+
 ## 2026-12-08 Project-scoped execution
 
 - Added read-only planning and explicit confirmation for analysis, project scripts, and Job submission.

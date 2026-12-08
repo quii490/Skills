@@ -112,12 +112,24 @@ def check_input_tree(source, mounts, check=None):
     def fail(error):
         raise error
 
+    digest = hashlib.sha256()
+    count = 0
     for folder, dirs, files in os.walk(source, onerror=fail):
-        for name in dirs + files:
+        dirs.sort()
+        for name in dirs + sorted(files):
             path = Path(folder) / name
             if path.is_symlink():
                 target = path.resolve(strict=True)
                 require(under(target, source), f"input link leaves its read-only tree: {path}")
+            info = path.stat()
+            require(stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode),
+                    f"unexpected input file type: {path}")
+            if stat.S_ISREG(info.st_mode):
+                count += 1
+            # Fingerprint metadata during the existing walk, without reading large sequencing files.
+            digest.update(json.dumps([str(path.relative_to(source)), info.st_dev, info.st_ino,
+                                      info.st_size, info.st_mtime_ns, info.st_ctime_ns]).encode())
+    return {"files": count, "metadata_sha256": digest.hexdigest()}
 
 
 def checked_tree(root, allowed, readonly_inputs, uid, staged_at=None, *, inventory=False):
@@ -379,7 +391,7 @@ def old_atac_launch(project, runtime, cfg, species):
 
 def declared_inputs(request, home, destinations, mounts, shared_path):
     cfg = request["cfg"]
-    readers = []
+    readers, revisions = [], {}
     for name, kind in request["reads"]:
         source = Path(name).resolve(strict=True)
         own = kind == "fastq" and under(source, home)
@@ -392,11 +404,12 @@ def declared_inputs(request, home, destinations, mounts, shared_path):
             require(any(under(source, root) for root in permitted), f"input is outside approved read paths: {source}")
         if kind == "fastq":
             require(source.is_dir(), f"invalid FASTQ directory: {source}")
-            check_input_tree(source, mounts, shared_path)
+            revisions[name] = check_input_tree(source, mounts, shared_path)
         else:
             require(shared_path(source, mounts).is_file(), f"invalid reference bundle: {source}")
+            revisions[name] = {"sha256": checksum(source)}
         readers.append(source)
-    return readers
+    return readers, revisions
 
 
 def rna_downstream_arguments(cfg, project, species, mounts, shared_path):
@@ -492,7 +505,7 @@ def pipeline_execution(request, command, code, home, uid, mounts, shared_path, w
             require(under(value, project) and not any(overlap(value, path) for path in
                     (managed, automation / "inputs", automation / "logs")),
                     f"--{role} overlaps another project component")
-    readers = declared_inputs(request, home, [project, *legacy], mounts, shared_path)
+    readers, revisions = declared_inputs(request, home, [project, *legacy], mounts, shared_path)
     seeds = []
     if rna_downstream:
         extras, gtf, refs = rna_downstream_arguments(cfg, project, options["species"], mounts, shared_path)
@@ -524,6 +537,7 @@ def pipeline_execution(request, command, code, home, uid, mounts, shared_path, w
         "target": target, "code": str(code), "version": request["expected"], "argv": command[2:],
         "results": str(project), "existing_project": exists, "project_revision": file_stamp(project),
         "previous_run": history[-1]["run_id"] if history else None,
+        "input_revisions": revisions,
         "reads": [str(path) for path in readers], "design_sha256": design_files(project, pipeline),
         "work": str(work), "plots": str(plots),
         "native_logs": str(automation / "logs"), "run_records": str(managed / "runs"),
@@ -539,7 +553,10 @@ def pipeline_execution(request, command, code, home, uid, mounts, shared_path, w
         plan["downstream_selection"] = cutrun_selection(
             request, code, project, mounts, shared_path, environment(cfg, runtime))
     if request["mode"] == "plan":
-        print(json.dumps(dict(plan, plan_id=plan_id(plan)), indent=2, ensure_ascii=False))
+        # Space can change between plan and run. It is advisory, not an approval input.
+        volume = next(path for path in (project, *project.parents) if path.is_dir())
+        print(json.dumps(dict(plan, plan_id=plan_id(plan), filesystem_free_bytes=shutil.disk_usage(volume).free),
+                         indent=2, ensure_ascii=False))
         return 0
     require(request.get("confirm") == plan_id(plan),
             "plan changed or was not confirmed; obtain and approve a new plan")

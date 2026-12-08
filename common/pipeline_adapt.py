@@ -90,16 +90,35 @@ def load_snapshot(cfg, spec):
     return json.loads(SNAP.read_text())
 
 
+def interface_gaps(spec, available):
+    """Check declared roles and the extra flags inserted by the adapter itself."""
+    required, optional = [], []
+    for name, action in spec["actions"].items():
+        flags = set(available.get(action["entry"], []))
+        mandatory = set(action["required"] + action.get("force", []))
+        for role in sorted(mandatory.union(action.get("optional", [])) - {"background"}):
+            if not flags.intersection(spec["roles"][role]):
+                (required if role in mandatory else optional).append(f"{name}: {role}")
+        implicit = {"--no-resume"} if name == "run" else set()
+        if spec["pipeline"] == "rnaseq" and name == "downstream":
+            implicit.update({"--tx2gene-path", "--te-annotation-tsv", "--sample-table",
+                             "--contrast-file", "--msigdb-allow-download", "--msigdb-cache-dir"})
+            if not flags.intersection(spec["roles"]["plots"]):
+                required.append("downstream: plots")
+        required.extend(f"{name}: {flag}" for flag in sorted(implicit - flags))
+    return required, optional
+
+
 def refresh(cluster, cfg, spec, request, current, *, save=False):
     help_by_entry = live_help(cluster, request, current, spec)
     new = capabilities(help_by_entry)
     if not all(new.values()):
         raise LabError("a pipeline entrypoint returned no supported flags")
-    for action in spec["actions"].values():
-        flags = new[action["entry"]]
-        for role in action["required"] + action.get("force", []):
-            if not set(spec["roles"][role]).intersection(flags):
-                raise LabError(f"DRIFT: {action['entry']} lacks a supported flag for {role}")
+    required, optional = interface_gaps(spec, new)
+    if required:
+        raise LabError("DRIFT: missing required flags: " + ", ".join(required))
+    if optional:
+        print("Unavailable optional roles: " + ", ".join(optional), file=sys.stderr)
     previous = load_snapshot(cfg, spec).get("capabilities", {})
     record = dict(current, capabilities=new, help=help_by_entry, code_root=request["code"],
                   context=cluster.base[1])
@@ -253,6 +272,9 @@ def main():
             command.add_argument("--confirm", required=True, help="ID of the plan approved by the user")
         command.add_argument("action")
         command.add_argument("rest", nargs=argparse.REMAINDER)
+    design = sub.add_parser("design", help="read the current project sample and comparison tables")
+    design.add_argument("--results", required=True)
+    design.set_defaults(run_id=None)
     for name in ("status", "progress", "logs", "verify", "report", "plan-stop", "stop"):
         command = sub.add_parser(name)
         command.add_argument("--results", required=True)
@@ -300,9 +322,15 @@ def main():
     if changed or (args.cmd == "check" and args.deep):
         snapshot = refresh(cluster, cfg, spec, probe, current)
     if args.cmd == "check":
-        print(f"OK: {spec['pipeline']} required flags verified ({current['git_head']})")
+        required, optional = interface_gaps(spec, snapshot["capabilities"])
+        if required or (args.deep and optional):
+            raise LabError("DRIFT: missing flags: " + ", ".join(required + optional))
+        print(f"OK: {spec['pipeline']} {'declared' if args.deep else 'required'} flags verified ({current['git_head']})")
         return 0
 
+    required, _ = interface_gaps(spec, snapshot["capabilities"])
+    if required:
+        raise LabError("DRIFT: missing required flags: " + ", ".join(required))
     request = pipeline_request(spec, snapshot, probe, entry, pairs, args)
     return cluster.remote(dict(request, mode="plan" if args.cmd == "plan" else "pipeline")).returncode
 

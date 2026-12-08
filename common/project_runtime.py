@@ -271,6 +271,22 @@ def status_counts(path, project):
                         row.get("status", row.get("Status"))))
 
 
+def cutrun_summary(path, project):
+    data = json.loads(read_file(path, project))
+    if not isinstance(data, dict):
+        raise ValueError("expected a module summary object")
+    counts = data.get("counts")
+    fields = ("required_failures", "optional_failures", "invalid_output_contracts")
+    if (not isinstance(counts, dict) or set(counts) != {"PASS", "FAIL", "RUNNING", "SKIP"}
+            or any(type(n) is not int or n < 0 for n in counts.values())
+            or type(data.get("module_count")) is not int or data["module_count"] != sum(counts.values())
+            or any(not isinstance(data.get(key), list) or
+                   not all(isinstance(name, str) for name in data[key]) for key in fields)
+            or data.get("status") not in ("PASS", "PARTIAL", "FAIL", "INCOMPLETE")):
+        raise ValueError("invalid or unsupported CUT&RUN summary")
+    return {key: data[key] for key in ("status", "counts", *fields)}
+
+
 def trace_summary(project, record):
     traces = [path for path in native_logs(project, "nextflow_*.trace.tsv")
               if record is None or new_evidence(path, file_stamp(path), record)]
@@ -295,19 +311,35 @@ def acceptance(summary, request, record):
     pipeline, action = request["pipeline"], record["plan"]["action"]
     options = record["plan"].get("options", {})
     fresh = [Path(a["path"]) for a in summary["artifacts"] if a["bytes"] and a["new_or_changed"]]
-    present = {Path(a["path"]).name for a in summary["artifacts"] if a["bytes"]}
     if options.get("dry_run") or action == "preview":
         return {"state": "preflight_completed"}
     if action == "init":
         required = {"manifest.csv"} if pipeline == "cutrun" else {"samplesheet.csv", "contrasts.csv"}
-        return {"state": "design_created" if required <= present else "evidence_missing",
-                "missing": sorted(required - present)}
+        unchanged = sorted(required - {path.name for path in fresh})
+        return {"state": "evidence_missing_or_inherited" if unchanged else "design_created",
+                "not_updated": unchanged}
     trace = summary.get("trace") or {}
     status = trace.get("tasks_by_status", {})
     failed = sum(n for key, n in status.items() if key.startswith(("FAIL", "ABORT")))
-    failures = [a["path"] for a in summary["artifacts"] if a.get("new_or_changed") and
+    updated = [a for a in summary["artifacts"] if a.get("new_or_changed")]
+    if pipeline == "cutrun" and action == "downstream":
+        report = next((a for a in updated if Path(a["path"]).name == "module_status_summary.json"), None)
+        if report:
+            details = report.get("module_summary")
+            if not details:
+                return {"state": "invalid_module_summary"}
+            counts = details["counts"]
+            if (details["status"] != "PASS" or not counts["PASS"] or counts["FAIL"] or counts["RUNNING"]
+                    or any(details[k] for k in ("required_failures", "optional_failures", "invalid_output_contracts"))):
+                return {"state": "module_review_required", "details": details}
+            # The cumulative ledger includes older failures, even after successful retries.
+            updated = [a for a in updated if Path(a["path"]).name != "module_status.tsv"]
+    if any("status_counts" in a and (not a["status_counts"] or a["status_counts"] == "unavailable")
+           for a in updated):
+        return {"state": "invalid_module_status"}
+    failures = [a["path"] for a in updated if
                 isinstance(a.get("status_counts"), dict) and any(
-                    n for k, n in a["status_counts"].items() if k.startswith(("FAIL", "ERROR")))]
+                    n for k, n in a["status_counts"].items() if k.startswith(("FAIL", "ERROR", "INCOMPLETE", "ABORT")))]
     if failed or failures:
         return {"state": "reported_failures", "trace_failures": failed, "module_files": failures}
     if pipeline == "rnaseq":
@@ -331,6 +363,27 @@ def acceptance(summary, request, record):
 
 
 def inspect(request, project, target):
+    if request["view"] == "design":
+        names = {
+            "cutrun": ("_automation/inputs/manifest.csv", "manifest/resolved_manifest.csv"),
+            "atac": ("_automation/inputs/samplesheet.csv", "_automation/inputs/contrasts.csv"),
+            "rnaseq": ("condition.csv", "contrast.csv"),
+        }[request["pipeline"]]
+        tables = {}
+        for name in names:
+            try:
+                with open_file(project / name, project) as handle:
+                    data = handle.read(1_000_001)
+            except FileNotFoundError:
+                continue
+            if len(data) > 1_000_000:
+                raise ValueError("design table exceeds the 1 MB inspection limit")
+            tables[name] = {"sha256": hashlib.sha256(data).hexdigest(),
+                            "csv": data.decode("utf-8-sig")}
+        if not tables:
+            raise ValueError("no current design tables found in this project")
+        print(json.dumps({"results": str(project), "current_design": tables}, indent=2))
+        return 0
     available = [r for r in records(project) if r["plan"]["pipeline"] == request["pipeline"]]
     selected = request.get("run_id")
     record = next((r for r in reversed(available) if not selected or r["run_id"] == selected), None)
@@ -386,6 +439,11 @@ def inspect(request, project, target):
             summary["inspection_error"] = record["inspection_error"]
     for item in evidence:
         path = Path(item["path"])
+        if path.name == "module_status_summary.json":
+            try:
+                item["module_summary"] = cutrun_summary(path, project)
+            except ValueError:
+                item["module_summary"] = None
         if path.name in ("module_status.json", "module_status_latest.tsv", "module_status.tsv"):
             try:
                 item["status_counts"] = status_counts(path, project)

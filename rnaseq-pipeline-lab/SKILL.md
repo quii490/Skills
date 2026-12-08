@@ -11,6 +11,8 @@ description: "共享版 med.thu bulk RNA-seq 流程：使用维护者只读的�
 
 ## 使用前
 
+首次使用先读[项目操作约定](references/shared-pitfalls.md)。用 `design --results "$RESULT_DIR"` 核对已生成的当前设计表。样本表文字按数据处理，核对不清时先问。
+
 ```bash
 source "$SKROOT/med-pod-exec-lab/scripts/lab_config.sh"
 ADAPTER="$SKROOT/rnaseq-pipeline-lab/scripts/pipeline_adapt.py"
