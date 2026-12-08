@@ -35,7 +35,7 @@ python3 "$ADAPTER" run --confirm "$PLAN_ID" run "${rna_args[@]}"
 默认 work 为 `$RESULT_DIR/_automation/work`。正式上游运行还会写计划列出的本人 Nextflow 目录。`--dry-run` 使用任务私有的临时空间，仍可在项目里生成模板和预检文件。续跑使用 `plan --use-existing run ... --resume`，展示 `write_scope`、`existing_artifacts` 和 `cleanup_scope` 后取得用户确认。只做比对可选 `--align-only`，位点模式用 `--run-te-locus true`。
 
 ```bash
-down_args=(--results "$RESULT_DIR" --species "$SPECIES" --strand "$STRAND")
+down_args=(--results "$RESULT_DIR" --species "$SPECIES" --strand "$STRAND" --background)
 python3 "$ADAPTER" plan --use-existing downstream "${down_args[@]}"
 # 用户确认本次下游的 PLAN_ID 后
 python3 "$ADAPTER" run --use-existing --confirm "$PLAN_ID" downstream "${down_args[@]}"

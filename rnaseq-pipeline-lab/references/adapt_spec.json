@@ -146,6 +146,7 @@
       ],
       "optional": [
         "plots",
+        "background",
         "strand",
         "padj",
         "lfc",

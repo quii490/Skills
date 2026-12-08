@@ -217,6 +217,15 @@ class InstalledSkills(unittest.TestCase):
         self.rejected(self.adapter("cutrun", *args, "analysis.audit/other"), "distinct supported names")
         self.assertEqual(self.records(), before)
 
+    def test_downstream_background_is_handled_by_the_supervisor(self):
+        for skill, flag in (("rnaseq", "--results"), ("cutrun", "--results"), ("atacseq", "--outdir")):
+            with self.subTest(skill=skill):
+                self.result(self.adapter(skill, "plan", "--use-existing", "downstream", flag,
+                                         "/home/tester/project", "--species", "hg38", "--background"))
+                payload = self.records()[-1]["payload"]
+                self.assertIs(payload["options"]["background"], True)
+                self.assertNotIn("--background", payload["argv"])
+
     def gpu_fixture(self):
         self.append_config("LAB_GPU_HOME_PVC=home-tester")
         self.append_config("LAB_GPU_SHARED_PVC=lab-readonly")

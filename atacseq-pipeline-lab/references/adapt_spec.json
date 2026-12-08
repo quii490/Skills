@@ -116,6 +116,7 @@
         "species"
       ],
       "optional": [
+        "background",
         "levels"
       ]
     }

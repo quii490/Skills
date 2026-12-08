@@ -112,7 +112,7 @@ python3 "$RNA" verify --results "$RESULT_DIR"
 
 适配器在版本变化时读取已知入口的帮助，并匹配已支持的参数。日常使用的 `check`、`plan` 和查询不会写入本地快照缓存。手动 `refresh` 时才保存本机私有快照。维护者负责审阅参数语义、默认值、输入契约和内部写入行为。遇到 `DRIFT` 时报告受影响入口和参数。
 
-项目查询使用 `status`、`progress`、`logs`、`verify`、`report`，均可用 `--run-id` 选指定运行。要停用已确认的任务，先执行 `plan-stop`，经用户同意后用 `stop --confirm` 提交停止请求，再复核状态。一般身份诊断用 `lab_exec -- 'id && pwd'`，项目脚本和 CPU/GPU Job 的批准流程见对应 Skill。
+预计耗时较长的上游或下游任务，在计划和运行中加 `--background`。启动返回运行编号，关闭连接后也可以用该编号查询。项目查询使用 `status`、`progress`、`logs`、`verify`、`report`，均可用 `--run-id` 选指定运行。停止前执行 `plan-stop`，经用户同意后用 `stop --confirm` 提交停止请求，再复核状态。一般身份诊断用 `lab_exec -- 'id && pwd'`。
 
 ## 权限边界与发布验收
 
