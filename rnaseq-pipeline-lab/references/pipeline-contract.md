@@ -5,7 +5,7 @@
 - Code (read-only): `$LAB_CODE_RNA` = `/home/machicheng/RNA-seq/Pipeline/rnaseq`
 - Conda (read-only): `$LAB_UPSTREAM_ENV` (STAR/salmon/fastp), `$LAB_DOWNSTREAM_ENV` (DESeq2/GSEA)
 - Reference (read-only): `$LAB_REFERENCE` (STAR/HISAT2 indexes, GTF, TE annotation)
-- Writable: `$LAB_RESULTS_ROOT`, `$LAB_WORK_ROOT`, `$LAB_SCRATCH`
+- Writable: the approved project below the member's home, with native `_automation/work` and project-local Skill state.
 
 ## Entry chain
 
@@ -22,11 +22,13 @@ downstream `rnaseq-downstream/run_downstream.R`.
 
 - Upstream: `00_refcheck/ 01_fastp/ 02_gene_star/ 03_gene_featurecounts/ 05_gene_salmon/ 06_te_star/ 09_TEtranscripts/ 12_telescope/ multiqc/ RUN_MANIFEST.json`
 - Downstream: `index.html`, `module_checklist.txt`, `_summary/{module_status.csv,run_summary.txt,deg_summary.csv}`, module/contrast dirs
-- `plots/_summary` exists only when wrapper writes inside your results dir
+- The Skill runs the native R downstream entrypoint. Its default output is `<results>/plots`.
 
 ## Rules
 
 - Never write `_automation`, `plots`, `work` into `/home/machicheng`.
-- Read-only source results: mirror with symlinks or call `run_downstream.R` with `--outdir` in your tree.
+- Use approved copies of the required upstream artifacts in your own project when reading a maintainer run.
 - Default thresholds: padj 0.05, |lfc| 0.58, baseMean 5 (C174 used 10); `deg_summary.csv` records actual values.
 - `--resume` = upstream Nextflow; `--no-resume-modules` = downstream modules.
+
+The RNA upstream plan also lists the native Nextflow directories under `/tmp/<account>/nextflow`. The direct R downstream entrypoint uses the approved project's caches. Existing upstream revisions that can write through a legacy MSigDB fallback require the project-cache switch or a read-only fallback.

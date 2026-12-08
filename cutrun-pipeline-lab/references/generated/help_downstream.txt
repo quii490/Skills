@@ -1,2 +1,8 @@
 Usage: run_downstream.sh --results-dir DIR [--species hg38|mm39] [--threads N] [--peak-jobs N] [--resource-tier small|standard|full] [--resume|--no-resume] [--te-methods LIST] [--repentools-ret FILE]
+Existing results: --report-only [--report-output FILE.html] [--publication-manifest FILE.json] [--offline-max-mib INT]
+Peak/track projects: --peaks-tracks-only [--skip-bw-cor]; accepts narrow and/or broad peaks plus standard bigWigs.
+Full inventory: --verify-index-content rebuilds indexes in scratch to compare content.
+Configured comparisons: manifest/peak_comparison.json. Use --peak-comparison-only to replay from peaks and tracks.
+Configured locus atlas: manifest/locus_atlas.json. Use --locus-atlas-only to replay from peaks, BAMs and tracks.
+Configured comparison panels: manifest/comparison_panels.json. Use --comparison-panels-only to publish existing matrices.
 Peak annotation: ChIPseeker by default; set PEAK_ANNOTATOR=chippeakanno for legacy ChIPpeakAnno

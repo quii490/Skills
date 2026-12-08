@@ -6,7 +6,12 @@
     "pipelines/chipseq_auto_nf/run_pipeline.sh",
     "pipelines/chipseq_auto_nf/run_downstream.sh",
     "pipelines/chipseq_auto_nf/main.nf",
-    "pipelines/chipseq_auto_nf/nextflow.config"
+    "pipelines/chipseq_auto_nf/nextflow.config",
+    "pipelines/chipseq_auto_nf/bin/prepare_manifest_fastq.py",
+    "tools/cutrun_cli/cutrun_run_guard.py",
+    "tools/cutrun_cli/cutrun_module_cache.py",
+    "tools/cutrun_cli/cutrun_status.py",
+    "tools/cutrun_cli/cutrun_report.py"
   ],
   "entrypoints": {
     "run": [
@@ -51,14 +56,6 @@
     "tier": [
       "--resource-tier"
     ],
-    "max_cpus": [
-      "--max-cpus",
-      "--cpus"
-    ],
-    "max_mem": [
-      "--max-memory",
-      "--memory"
-    ],
     "init": [
       "--init-only",
       "--init"
@@ -80,13 +77,25 @@
     ],
     "allow_no_control": [
       "--allow-no-control"
+    ],
+    "report_only": [
+      "--report-only"
+    ],
+    "peaks_tracks_only": [
+      "--peaks-tracks-only"
+    ],
+    "skip_bw_cor": [
+      "--skip-bw-cor"
     ]
   },
   "booleans": [
     "init",
     "preview",
     "resume",
-    "background"
+    "background",
+    "report_only",
+    "peaks_tracks_only",
+    "skip_bw_cor"
   ],
   "actions": {
     "init": {
@@ -131,11 +140,10 @@
         "profile",
         "resume",
         "background",
-        "max_cpus",
-        "max_mem",
         "reference_bundle",
         "work",
-        "allow_no_control"
+        "allow_no_control",
+        "tier"
       ]
     },
     "downstream": {
@@ -148,7 +156,19 @@
         "threads",
         "peak_jobs",
         "tier",
-        "resume"
+        "resume",
+        "peaks_tracks_only",
+        "skip_bw_cor"
+      ]
+    },
+    "render-report": {
+      "entry": "downstream",
+      "required": [
+        "results",
+        "species"
+      ],
+      "force": [
+        "report_only"
       ]
     }
   }

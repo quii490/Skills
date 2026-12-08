@@ -18,37 +18,34 @@ bash "$SKROOT/med-pod-exec-lab/scripts/check_remote_env.sh"
 python3 "$ADAPTER" check --deep
 ```
 
-自检通过后在本机使用 `plan` 与 `run`。版本变化时自动读取只读管线的帮助，匹配已支持的参数别名并缓存。遇到 `DRIFT` 时停止并联系维护者检查接口。参数语义、默认行为和新增必填项仍需维护者核对。输出和 work 使用本人项目。核对用户授权、真实集群身份和路径后再写入。
+自检通过后先核对用户指定的输入、结果绝对路径、样本设计和执行模式。没有给出结果目录时先询问。执行 `plan` 后展示其路径、已有产物和运行影响，用户确认后才可执行 `run --confirm PLAN_ID`。同一次计划可以授权列出的常规产物。变更参数、复用结果、重算、移动、删除、覆盖其他已有文件或改权限时，先说明影响并重新确认。
 
-## 运行与复跑
+## 上游、续跑和下游
 
-为每个项目设置独立的结果目录名。旧 RNA wrapper 的 `/tmp/<账号>/nextflow/launch` 以结果目录末级名区分历史。
+确认物种、文库链特异性、样本分组及 case/control 方向。下例中的变量由用户确认。上游使用原生 wrapper，审阅项目 `condition.csv` 和 `contrast.csv` 后再单独计划下游。
 
 ```bash
-RES="$LAB_RESULTS_ROOT/project-rna"
-WORK="$LAB_WORK_ROOT/project-rna"
-rna_args=(--fastq "/home/$LAB_CLUSTER_USER/lab-data/fastq" --results "$RES"
-          --work "$WORK" --species hg38 --strand reverse --layout auto
-          --resume --max-cpus 24 --max-mem "120 GB")
+rna_args=(--fastq "$FASTQ_DIR" --results "$RESULT_DIR" --species "$SPECIES"
+          --strand "$STRAND" --layout auto --background)
 python3 "$ADAPTER" plan run "${rna_args[@]}"
-python3 "$ADAPTER" run run "${rna_args[@]}" --background
+# 用户确认本次计划后
+python3 "$ADAPTER" run --confirm "$PLAN_ID" run "${rna_args[@]}"
 ```
 
-要让上游 wrapper 做预检，可给 `run run` 加 `--dry-run`。此步骤可能写预检和设计文件。首次运行后先核对 `condition.csv` 和 `contrast.csv`，包括分组和 case/control 方向。
+默认 work 为 `$RESULT_DIR/_automation/work`。上游 wrapper 还会写计划中列出的本人 Nextflow 临时目录。只有用户同意继续使用原项目时才以 `plan --use-existing run ... --resume` 计划续跑。`--dry-run` 仍可生成模板和预检文件，也需要先计划。只做比对可选 `--align-only`，位点模式用 `--run-te-locus true`。
 
 ```bash
-python3 "$ADAPTER" run downstream --results "$RES" --species hg38 --strand reverse \
-  --plots "$LAB_RESULTS_ROOT/project-rna-plots" --padj 0.05 --lfc 0.58 --basemean 10
+down_args=(--results "$RESULT_DIR" --species "$SPECIES" --strand "$STRAND")
+python3 "$ADAPTER" plan --use-existing downstream "${down_args[@]}"
+# 用户确认本次下游的 PLAN_ID 后
+python3 "$ADAPTER" run --use-existing --confirm "$PLAN_ID" downstream "${down_args[@]}"
 ```
 
-按本次任务明确要求重算时使用 `--no-resume-modules`。复用共享结果进行下游时，把需要的产物复制到自己独立的结果目录。
+下游使用当前 Conda 环境的原生 R 入口。可用 `--threads`、`--only-tools`、`--skip-tools`、`--run-te-locus true` 或 `--run-telescope-locus-de true`。如需 `--no-resume-modules`，说明受影响模块和输出后单独确认。已获准的共享 MSigDB、基因注释缓存只读复制到项目内，下载默认关闭。
 
-## 验收
+## 进度和验收
 
-- 上游：`00_refcheck/refcheck.ok`、`multiqc/`、`RUN_MANIFEST.json`；
-- 下游：`index.html`、`module_checklist.txt`、`_summary/run_summary.txt`；
-- `inherited>0` 时产物可能来自上次，不能宣称“本次重跑”；
-- 代码/参数指纹以 `RUN_MANIFEST.json` 和 `_summary/deg_summary.csv` 为准。
+用 `progress --results "$RESULT_DIR"` 查日志和 Nextflow trace。用 `verify` 或 `report` 检查 `RUN_MANIFEST.json`、`plots/_summary/module_status.json` 和 `run_summary.txt`。区分本次产出与继承结果，报告忽略失败、部分成功及样本 QC。
 
 ## 参考
 

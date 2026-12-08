@@ -1,15 +1,25 @@
 {
   "capabilities": {
     "downstream": [
+      "--comparison-panels-only",
+      "--locus-atlas-only",
       "--no-resume",
+      "--offline-max-mib",
+      "--peak-comparison-only",
       "--peak-jobs",
+      "--peaks-tracks-only",
+      "--publication-manifest",
       "--repentools-ret",
+      "--report-only",
+      "--report-output",
       "--resource-tier",
       "--results-dir",
       "--resume",
+      "--skip-bw-cor",
       "--species",
       "--te-methods",
-      "--threads"
+      "--threads",
+      "--verify-index-content"
     ],
     "run": [
       "--allo-command",
@@ -26,12 +36,16 @@
       "--fastq-dir",
       "--force-manifest",
       "--gene-count-ignore-duplicates",
+      "--group-contrast-file",
       "--ignoreDup",
       "--init-only",
       "--layout",
+      "--legacy-reference",
       "--macs-broad-cutoff",
       "--macs-pvalue",
       "--macs-qvalue",
+      "--macs-se-extsize",
+      "--macs-se-nomodel",
       "--make-rpgc-track",
       "--make-te-locus-best-track",
       "--make-te-tracks",
@@ -78,15 +92,19 @@
       "--work-dir"
     ]
   },
-  "captured_utc": "2026-11-13T13:32:47Z",
   "code_root": "/home/machicheng/CUTnRUN",
   "files": {
-    "pipelines/chipseq_auto_nf/main.nf": "a4a1f2162a20ba875207ad4c9da881943a0e5a41d32ea3469f2d8f071b0f6961",
-    "pipelines/chipseq_auto_nf/nextflow.config": "4557173f74ca1af15a7c900e112685feb5ec9b17d2276827f2e30ff458a18035",
-    "pipelines/chipseq_auto_nf/run_auto_chipseq.sh": "73c75c2e8d3dbbee77f8f324e1364bebf7ece4298454178ba0295ed31f1d3a52",
-    "pipelines/chipseq_auto_nf/run_downstream.sh": "73dc8e8b69c754ca57700ea7a966e753e062155837f2c4c6b96a9d405649ab65",
-    "pipelines/chipseq_auto_nf/run_pipeline.sh": "692dd3a5c5580b0ca4b808af266a0048039d4ec6d0fc31a6c2e4d6e162704460"
+    "pipelines/chipseq_auto_nf/bin/prepare_manifest_fastq.py": "19514839d1d10fd217ca2b6ce4eb367d772450cbcd404d526fd3b0af67ccd799",
+    "pipelines/chipseq_auto_nf/main.nf": "ad594bf69e4011bcc7822d40d8c827b2ebe469dbaf768f451b99cb43d9763836",
+    "pipelines/chipseq_auto_nf/nextflow.config": "6c2f833088e8f2c643e299238e8302a52fb7c024a7fe7febf802184f31fdd0d8",
+    "pipelines/chipseq_auto_nf/run_auto_chipseq.sh": "8b6ea63282ff52c17f55dd30c43ed423570dfaba1bbfba341a579c7a9135161c",
+    "pipelines/chipseq_auto_nf/run_downstream.sh": "a807d08ea8dea10b4679f9b519e4b6cfd01ffa9efdcac1932040805ca462656e",
+    "pipelines/chipseq_auto_nf/run_pipeline.sh": "99772c6abe555ed7bcdbf5f2b577cfd95475fec0d6a23e3da2fc04011a9b04f8",
+    "tools/cutrun_cli/cutrun_module_cache.py": "4e3038215e88d5856f039b780a72bd9b2d147384ccf42022141d8f05ddfa9d1f",
+    "tools/cutrun_cli/cutrun_report.py": "8e0330075d247b13c6708b3b88d4d1c8c69b930c77dbd02500b2b130c072f24e",
+    "tools/cutrun_cli/cutrun_run_guard.py": "debbe5a762fa99592c9eb15a49be28e21b2211dd4d80b25bc154193c326da691",
+    "tools/cutrun_cli/cutrun_status.py": "5dac6f1f1a51d9b8cce31779240f1f2611975782dc71fd02df6819de624b3d96"
   },
-  "git_head": "8e394ea836e4aeda36251158144586e10501c828",
+  "git_head": "cc753440c7ceee133a89b5d8ecaf45dad47bb4d2",
   "pipeline": "cutrun"
 }

@@ -7,9 +7,8 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import re
-import shlex
 import stat
 import sys
 import tempfile
@@ -32,10 +31,14 @@ ENUMS = {
     "tier": {"small", "standard", "full"},
     "assay": {"chipseq", "cutrun", "cuttag"},
     "allow_no_control": {"true", "false"},
+    "run_te_locus": {"true", "false"},
+    "run_telescope_locus_de": {"true", "false"},
+    "run_nuc_phasing": {"true", "false"},
 }
 COUNT_ROLES = {"threads", "peak_jobs", "max_cpus", "heatmap"}
 NUMBER_ROLES = {"padj", "lfc", "basemean"}
 OUTPUT_ROLES = {"outdir", "results", "work", "plots"}
+MODULE_LISTS = {"only_tools", "skip_tools"}
 
 
 def checked(call):
@@ -85,7 +88,7 @@ def load_snapshot(cfg, spec):
     return json.loads(SNAP.read_text())
 
 
-def refresh(cluster, cfg, spec, request, current):
+def refresh(cluster, cfg, spec, request, current, *, save=False):
     help_by_entry = live_help(cluster, request, current, spec)
     new = capabilities(help_by_entry)
     if not all(new.values()):
@@ -96,9 +99,11 @@ def refresh(cluster, cfg, spec, request, current):
             if not set(spec["roles"][role]).intersection(flags):
                 raise LabError(f"DRIFT: {action['entry']} lacks a supported flag for {role}")
     previous = load_snapshot(cfg, spec).get("capabilities", {})
-    path = cache_path(cfg, spec, create=True)
     record = dict(current, capabilities=new, help=help_by_entry, code_root=request["code"],
                   context=cluster.base[1])
+    if not save:
+        return record
+    path = cache_path(cfg, spec, create=True)
     fd, name = tempfile.mkstemp(prefix=".snapshot-", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as output:
@@ -147,8 +152,7 @@ def validated_args(args, spec, cfg):
         if not value or value.startswith("--"):
             raise LabError(f"{token} requires a value")
         if role in OUTPUT_ROLES:
-            root = cfg["LAB_WORK_ROOT" if role == "work" else "LAB_RESULTS_ROOT"]
-            pairs[role] = owned_path(value, root, token)
+            pairs[role] = owned_path(value, cfg["LAB_HOME"], token)
         elif role in {"fastq", "reference_bundle"}:
             path = path_value(value, token)
             if role == "reference_bundle":
@@ -175,9 +179,9 @@ def validated_args(args, spec, cfg):
             if not re.fullmatch(r"[1-9][0-9]*(?:\.[0-9]+)? ?(?:[KMGT]i?B|B)", value, re.IGNORECASE):
                 raise LabError(f"{token} requires a memory size such as '120 GB'")
             pairs[role] = value
-        elif role == "profile":
+        elif role == "profile" or role in MODULE_LISTS:
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:,[A-Za-z0-9][A-Za-z0-9_-]*)*", value):
-                raise LabError(f"{token} requires a comma-separated list of profile names")
+                raise LabError(f"{token} requires comma-separated names")
             pairs[role] = value
         else:
             raise LabError(f"{token} has no input validation rule")
@@ -185,26 +189,38 @@ def validated_args(args, spec, cfg):
         if role not in pairs:
             raise LabError(f"missing --{role.replace('_', '-')} (required for {args.action})")
     pairs.update({role: True for role in forced})
+    output = pairs.get("results") or pairs["outdir"]
+    for role in ("work", "plots"):
+        if role in pairs:
+            pairs[role] = owned_path(pairs[role], output, f"--{role}")
     return action["entry"], pairs
 
 
-def pipeline_request(cfg, spec, snapshot, request, entry, pairs):
+def pipeline_request(spec, snapshot, request, entry, pairs, args):
     argv = list(spec["entrypoints"][entry])
     flags = set(snapshot["capabilities"].get(entry, []))
+    if spec["pipeline"] == "rnaseq" and entry == "downstream":
+        pairs.setdefault("plots", pairs["results"] + "/plots")
     for role, value in pairs.items():
+        # The adapter supervises foreground wrappers and records their exit codes.
+        if role == "background":
+            continue
         flag = next((f for f in spec["roles"][role] if f in flags and FLAG.fullmatch(f)), None)
         if not flag:
             raise LabError(f"pipeline entrypoint {entry} does not support the {role} role")
         argv.append(flag)
         if value is not True:
             argv.append(value)
+    if args.action == "run" and not pairs.get("resume"):
+        if "--no-resume" not in flags:
+            raise LabError(f"DRIFT: {entry} lacks the flag for a fresh run (--no-resume)")
+        argv.append("--no-resume")
     output = pairs.get("results") or pairs["outdir"]
-    digest = hashlib.sha256(output.encode()).hexdigest()[:20]
-    launch = str(PurePosixPath(cfg["LAB_WORK_ROOT"]) / spec["pipeline"] / digest)
     return dict(
         request, argv=argv, expected={key: snapshot[key] for key in ("files", "git_head")},
-        pipeline=spec["pipeline"], output=output, launch=launch,
-        write=[value for role, value in pairs.items() if role in OUTPUT_ROLES],
+        pipeline=spec["pipeline"], output=output, action=args.action,
+        options=pairs, use_existing=args.use_existing, confirm=getattr(args, "confirm", None),
+        skip_shared_cache=args.skip_shared_cache,
         reads=[[value, role] for role, value in pairs.items() if role in {"fastq", "reference_bundle"}],
     )
 
@@ -219,8 +235,25 @@ def main():
     flags.add_argument("--help-text", action="store_true")
     for name in ("plan", "run"):
         command = sub.add_parser(name)
+        command.add_argument("--use-existing", action="store_true",
+                             help="include existing project outputs in the reviewed write scope")
+        if SPEC.parent.parent.name.startswith("rnaseq"):
+            command.add_argument("--skip-shared-cache", action="store_true",
+                                 help="use existing private cache only")
+        else:
+            command.set_defaults(skip_shared_cache=False)
+        if name == "run":
+            command.add_argument("--confirm", required=True, help="ID of the plan approved by the user")
         command.add_argument("action")
         command.add_argument("rest", nargs=argparse.REMAINDER)
+    for name in ("status", "progress", "logs", "verify", "report", "plan-stop", "stop"):
+        command = sub.add_parser(name)
+        command.add_argument("--results", required=True)
+        command.add_argument("--run-id")
+        if name == "stop":
+            command.add_argument("--confirm", required=True)
+        if name in ("progress", "logs"):
+            command.add_argument("--tail", type=int, default=20)
     args = parser.parse_args()
     cfg, spec = load_config(), json.loads(SPEC.read_text())
     probe = {"code": cfg[spec["code_var"]], "files": spec["files"]}
@@ -237,10 +270,22 @@ def main():
 
     if args.cmd in ("plan", "run"):
         entry, pairs = validated_args(args, spec, cfg)
+        if args.cmd == "run" and not re.fullmatch(r"[a-f0-9]{64}", args.confirm):
+            raise LabError("run requires the full approved plan ID")
+    elif args.cmd not in ("check", "refresh"):
+        output = owned_path(args.results, cfg["LAB_HOME"], "--results")
+        tail = getattr(args, "tail", 0)
+        if not 0 <= tail <= 100 or (args.run_id and not re.fullmatch(r"[a-f0-9]{32}", args.run_id)):
+            raise LabError("use a recorded run ID and a tail of at most 100 lines")
+        return Cluster(cfg).remote({
+            "mode": "inspect", "output": output, "pipeline": spec["pipeline"],
+            "view": args.cmd, "run_id": args.run_id, "tail": tail,
+            "confirm": getattr(args, "confirm", None),
+        }).returncode
     cluster = Cluster(cfg)
     current = live_hashes(cluster, probe)
     if args.cmd == "refresh":
-        refresh(cluster, cfg, spec, probe, current)
+        refresh(cluster, cfg, spec, probe, current, save=True)
         return 0
     snapshot = load_snapshot(cfg, spec)
     changed = not matches(snapshot, probe, current, cluster)
@@ -250,11 +295,8 @@ def main():
         print(f"OK: {spec['pipeline']} required flags verified ({current['git_head']})")
         return 0
 
-    request = pipeline_request(cfg, spec, snapshot, probe, entry, pairs)
-    status = cluster.remote(dict(request, mode="plan" if args.cmd == "plan" else "pipeline"))
-    if args.cmd == "plan" and not status.returncode:
-        print(shlex.join([sys.executable, str(Path(__file__).absolute()), "run", args.action, *args.rest]))
-    return status.returncode
+    request = pipeline_request(spec, snapshot, probe, entry, pairs, args)
+    return cluster.remote(dict(request, mode="plan" if args.cmd == "plan" else "pipeline")).returncode
 
 
 if __name__ == "__main__":

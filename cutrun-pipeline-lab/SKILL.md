@@ -20,45 +20,24 @@ bash "$SKROOT/med-pod-exec-lab/scripts/check_remote_env.sh"
 python3 "$ADAPTER" check --deep
 ```
 
-自检通过后在本机使用 `plan` 与 `run`。版本变化时自动读取只读管线的帮助，匹配已支持的参数别名并缓存。遇到 `DRIFT` 时停止并联系维护者检查接口。参数语义、默认行为和新增必填项仍需维护者核对。输出和 work 使用本人项目。核对用户授权、真实集群身份和路径后再写入。
+自检通过后先核对用户指定的输入、结果绝对路径、样本设计和执行模式。没有给出结果目录时先询问。执行 `plan` 后展示其路径、已有产物和运行影响，用户确认后才可执行 `run --confirm PLAN_ID`。同一次计划可以授权列出的常规产物。变更参数、复用结果、重算、移动、删除、覆盖其他已有文件或改权限时，先说明影响并重新确认。
 
-## FASTQ、参考包和 manifest
+## 初始化、运行及报告
+
+确认物种、assay 和 IgG/Input 配对。变量由用户提供。初始化只生成设计清单。
 
 ```bash
-RES="$LAB_RESULTS_ROOT/project-cutrun"
-cut_args=(--fastq "/home/$LAB_CLUSTER_USER/lab-data/cutrun"
-          --outdir "$RES" --species hg38 --assay cutrun)
+cut_args=(--fastq "$FASTQ_DIR" --outdir "$RESULT_DIR" --species "$SPECIES" --assay "$ASSAY")
 python3 "$ADAPTER" plan init "${cut_args[@]}"
-python3 "$ADAPTER" run init "${cut_args[@]}"
+# 用户确认本次计划后
+python3 "$ADAPTER" run --confirm "$PLAN_ID" init "${cut_args[@]}"
 ```
 
-核对 `$RES/_automation/inputs/manifest.csv` 中的 `igg`、`is_igg`、`group` 和 `replicate`。先在获准目录 `run preview`，查看 `$RES/_automation/preflight_*.json`。正式流程使用冻结参考包。
+核对 `_automation/inputs/manifest.csv` 中的 IgG、group 和 replicate。用 `plan --use-existing preview` 后获得授权再启动 Nextflow 预览。正式运行另做 `plan --use-existing run`，可用 `--tier small|standard|full` 及 `--profile`。仅在已存在可续跑会话且用户明确要求时加 `--resume`。无对照的分析要经用户选择 `--allow-no-control true`。参考包默认依据物种或项目既有记录，用户可以指定共享参考目录下的 `--reference-bundle`。
 
-```bash
-python3 "$ADAPTER" run preview "${cut_args[@]}"
-python3 "$ADAPTER" run run "${cut_args[@]}" \
-  --reference-bundle "$LAB_REFERENCE/CUTnRUN/hg38_20261102_v1/reference_bundle.json" \
-  --profile conda,par --resume --background
-```
+对既有结果用 `plan --use-existing downstream --results "$RESULT_DIR" --species "$SPECIES"`，可按场景选 `--peaks-tracks-only`。仅重新生成报告时，用 `render-report` 代替 `downstream`。指定项目清单的 comparison panels、peak comparison、locus atlas 需要核对清单引用和输出路径，目前未映射为可执行角色。
 
-mm39 使用 `$LAB_REFERENCE/CUTnRUN/mm39_20261102_v1/reference_bundle.json`。保持参考包及其绝对路径可读。无 IgG/Input 的探索性分析由使用者明确选择 `--allow-no-control true`，记录限制。
-
-## 下游
-
-```bash
-python3 "$ADAPTER" run downstream --results "$RES" --species hg38 \
-  --threads 8 --peak-jobs 4 --tier standard --resume
-```
-
-`09_downstream/` 会写入目标结果目录。要分析维护者的结果，复制获准使用的阶段产物到自己的结果目录。HOMER 环境使用共享只读安装。
-
-## 验收
-
-- `09_downstream/module_status_summary.json` 的 `counts` 与 `required_failures`；
-- `run_report.html`、`qc_metrics.tsv`；
-- exit 42 = SKIP；
-- `status: PASS` 仍可能有 optional FAIL，必须看 counts；
-- n=1 时报告描述性结论。
+用 `progress`、`verify` 和 `report` 核对 `09_downstream/module_status_latest.tsv`、`module_status_summary.json` 及 `run_report.html`。区分跳过、必要模块失败和可选模块失败。
 
 ## 参考
 

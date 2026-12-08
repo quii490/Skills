@@ -5,7 +5,7 @@
 - Code (read-only): `$LAB_CODE_CUT` = `/home/machicheng/CUTnRUN`
 - Conda (read-only): `$LAB_CHIPSEQ_ENV` (bowtie2/samtools/MACS/deepTools/HOMER), `$LAB_DOWNSTREAM_ENV` (ChIPseeker)
 - Reference (read-only): `$LAB_REFERENCE/bowtie2_index`, `$LAB_CODE_CUT/resources/CUTRUN_analysis/anno`
-- Writable: `$LAB_RESULTS_ROOT`, `$LAB_WORK_ROOT`, `$LAB_SCRATCH`
+- Writable: the approved project below the member's home, with native `_automation/work` and project-local Skill state.
 
 ## Entry chain
 
@@ -32,7 +32,7 @@ downstream `run_downstream.sh` writes `<results>/09_downstream/`.
 ## Rules
 
 - `run_downstream.sh` writes inside `--results-dir`; your results dir must be yours.
-- Maintainer results are read-only: copy/symlink the stage dirs into your own tree before downstream.
+- For maintainer results, use approved copies of the required stages in your own project.
 - Default `--resource-tier standard`; `full` is much slower/larger.
 - exit 42 = SKIP; `module_status_summary.json` status PASS can coexist with FAILs — read `counts` and `required_failures`.
 - 2026-11-13 snapshot: annotate drops peaks on contigs absent from the TxDb (8e394ea); summarize_peaks keeps trailing empty fields (b966271).

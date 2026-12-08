@@ -5,7 +5,7 @@
 - Code (read-only): `$LAB_CODE_ATAC` = `/home/machicheng/ATAC-seq/pipeline_final`
 - Conda (read-only): `$LAB_CHIPSEQ_ENV` (bowtie2/samtools/MACS/deepTools/HOMER/Rscript)
 - Reference (read-only): `$LAB_REFERENCE` (genome, bowtie2, GTF, TSS/gene body, TE, blacklist, MEME)
-- Writable: `$LAB_RESULTS_ROOT`, `$LAB_WORK_ROOT`, `$LAB_SCRATCH`
+- Writable: the approved project below the member's home, with native `_automation/work` and project-local Skill state.
 
 ## Entry chain
 

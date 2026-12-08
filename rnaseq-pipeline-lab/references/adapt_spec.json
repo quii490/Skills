@@ -7,15 +7,17 @@
     "rnaseq/nextflow.config",
     "rnaseq-downstream/run_downstream.R",
     "rnaseq/run_pipeline.sh",
-    "rnaseq/conf/paths.env"
+    "rnaseq/conf/paths.env",
+    "rnaseq-downstream/rnaseq-function.R",
+    "rnaseq/generate_samplesheet.sh",
+    "rnaseq/scripts/prepare_manifest_fastq.py"
   ],
   "entrypoints": {
     "run": [
       "rnaseq/run_auto_rnaseq.sh"
     ],
     "downstream": [
-      "rnaseq/run_auto_rnaseq.sh",
-      "--downstream"
+      "rnaseq-downstream/run_downstream.R"
     ]
   },
   "roles": {
@@ -38,14 +40,16 @@
       "--genome"
     ],
     "strand": [
-      "--strand"
+      "--strand",
+      "--tecount-strand"
     ],
     "layout": [
       "--layout"
     ],
     "plots": [
       "--plots-dir",
-      "--plot-dir"
+      "--plot-dir",
+      "--outdir"
     ],
     "padj": [
       "--padj-cutoff"
@@ -79,13 +83,36 @@
     ],
     "no_resume_modules": [
       "--no-resume-modules"
+    ],
+    "upstream_only": [
+      "--upstream-only"
+    ],
+    "align_only": [
+      "--align-only"
+    ],
+    "run_te_locus": [
+      "--run-te-locus"
+    ],
+    "run_telescope_locus_de": [
+      "--run-telescope-locus-de"
+    ],
+    "only_tools": [
+      "--only-tools"
+    ],
+    "skip_tools": [
+      "--skip-tools"
+    ],
+    "threads": [
+      "--plot-threads"
     ]
   },
   "booleans": [
     "resume",
     "background",
     "dry_run",
-    "no_resume_modules"
+    "no_resume_modules",
+    "upstream_only",
+    "align_only"
   ],
   "actions": {
     "run": {
@@ -103,7 +130,12 @@
         "background",
         "dry_run",
         "max_cpus",
-        "max_mem"
+        "max_mem",
+        "align_only",
+        "run_te_locus"
+      ],
+      "force": [
+        "upstream_only"
       ]
     },
     "downstream": {
@@ -119,7 +151,12 @@
         "lfc",
         "basemean",
         "heatmap",
-        "no_resume_modules"
+        "no_resume_modules",
+        "only_tools",
+        "skip_tools",
+        "run_te_locus",
+        "run_telescope_locus_de",
+        "threads"
       ]
     }
   }

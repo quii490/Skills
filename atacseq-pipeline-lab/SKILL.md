@@ -20,35 +20,22 @@ bash "$SKROOT/med-pod-exec-lab/scripts/check_remote_env.sh"
 python3 "$ADAPTER" check --deep
 ```
 
-自检通过后在本机使用 `plan` 与 `run`。版本变化时自动读取只读管线的帮助，匹配已支持的参数别名并缓存。遇到 `DRIFT` 时停止并联系维护者检查接口。参数语义、默认行为和新增必填项仍需维护者核对。输出和 work 使用本人项目。核对用户授权、真实集群身份和路径后再写入。
+自检通过后先核对用户指定的输入、结果绝对路径、样本设计和执行模式。没有给出结果目录时先询问。执行 `plan` 后展示其路径、已有产物和运行影响，用户确认后才可执行 `run --confirm PLAN_ID`。同一次计划可以授权列出的常规产物。变更参数、复用结果、重算、移动、删除、覆盖其他已有文件或改权限时，先说明影响并重新确认。
 
-## 初始化和分析
+## 初始化与分析
+
+确认物种、布局和设计。下面使用用户指定的变量。
 
 ```bash
-RES="$LAB_RESULTS_ROOT/project-atac"
-atac_args=(--fastq "/home/$LAB_CLUSTER_USER/lab-data/atac"
-           --outdir "$RES" --species hg38)
+atac_args=(--fastq "$FASTQ_DIR" --outdir "$RESULT_DIR" --species "$SPECIES")
 python3 "$ADAPTER" plan init "${atac_args[@]}"
-python3 "$ADAPTER" run init "${atac_args[@]}"
+# 用户确认本次计划后
+python3 "$ADAPTER" run --confirm "$PLAN_ID" init "${atac_args[@]}"
 ```
 
-核对 `$RES/_automation/inputs/` 中的 `samplesheet.csv` 和 `contrasts.csv` 后再跑上游。用 quick 跑小规模自检，standard 包含 HOMER，full 启用更多模块。
+核对 `_automation/inputs/samplesheet.csv` 的 condition、replicate 及 `contrasts.csv` 的 case/control 后，用 `plan --use-existing run` 计划上游。根据用户要求选 `--preset quick|standard|full`、`--run-nuc-phasing true|false` 和资源。只跑下游时用 `plan --use-existing downstream`，选择 `--levels peak|bin|both`。只有确认有可复用会话时才选 `--resume`。
 
-```bash
-python3 "$ADAPTER" run run "${atac_args[@]}" --preset quick \
-  --background --resume --max-cpus 24 --max-mem "120 GB"
-python3 "$ADAPTER" run downstream --outdir "$RES" --species hg38 --levels both
-```
-
-下游会更新 `$RES/08_downstream`。复用共享结果时把所需产物复制到自己独立的结果目录。
-
-## 验收
-
-- `00_refcheck/refcheck.ok`；
-- `03_qc/qc_pass_fail.tsv`：样本级 PASS/WARN/FAIL；
-- `08_downstream/{peak_level,bin_level}/downstream.ok`；
-- `QC_REPORT.md`、`pipeline_report.html`；
-- `--init-only`/design 未完成时 exit 0/3 的语义不同，必须读日志。
+用 `progress`、`verify` 和 `report` 核对 refcheck、样本级 QC、报告和所选下游级别的 `downstream.ok`。初始化成功表示设计文件已存在。完整分析还要核对样本 QC、对比实际完成情况及产物路径。
 
 ## 参考
 

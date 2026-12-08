@@ -59,11 +59,15 @@ ChIP-seq / CUT&RUN / CUT&Tag 自动入口：只指定 FASTQ 目录，自动生�
   --repentools-ret FILE        RepEnTools ret executable
   --repentools-target-groups SPEC  group=chip1,chip2;... mapping
   --repentools-input-samples SPEC  input1,input2 mapping
+  --macs-se-nomodel BOOL        SE only, use fixed extension instead of estimating a model
+  --macs-se-extsize INT         fixed SE extension in bp, default 250
   --macs-qvalue FLOAT           MACS -q cutoff；数值越小越严格
   --macs-pvalue FLOAT           MACS -p cutoff；设置后用 p-value 而不是 q-value
   --macs-broad-cutoff FLOAT     MACS --broad-cutoff；数值越小越严格
   --extra "ARGS"               继续传给 run_pipeline/Nextflow
-  --reference-bundle FILE      固定版本 reference_bundle.json
+  --reference-bundle FILE      选择固定版本 reference_bundle.json
+  --legacy-reference           使用 Nextflow 配置内的历史参考
+  --group-contrast-file FILE   显式指定条件对比及独立生物学重复
   --spikein-mode MODE          off | audit | relative，默认 off
   --fastq-check-limit INT      FASTQ mate 抽查条数，0=逐条全查（默认 10000）
   --spike-min-mapq INT / --spike-duplicate-policy keep|remove

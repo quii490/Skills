@@ -29,10 +29,14 @@ lab_exec() { # lab_exec [pod] -- 'command'
   python3 -B "$LAB_RUNTIME_DIR/lab_runtime.py" exec --pod "$pod" -- "$2"
 }
 
-lab_exec_stdin() { # lab_exec_stdin "$script" [pod]
-  if [[ "$#" -lt 1 || "$#" -gt 2 ]]; then
-    echo 'usage: lab_exec_stdin "$script" [pod]' >&2
-    return 2
-  fi
-  printf '%s\n' "$1" | python3 -B "$LAB_RUNTIME_DIR/lab_runtime.py" exec --pod "${2:-}" --stdin
+lab_exec_stdin() { # lab_exec_stdin --project "$directory" --confirm "$id" < script.sh
+  python3 -B "$LAB_RUNTIME_DIR/lab_runtime.py" exec --stdin "$@"
+}
+
+lab_plan_exec() {
+  python3 -B "$LAB_RUNTIME_DIR/lab_runtime.py" plan-exec "$@"
+}
+
+lab_run_exec() {
+  python3 -B "$LAB_RUNTIME_DIR/lab_runtime.py" exec "$@"
 }

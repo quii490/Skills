@@ -42,7 +42,7 @@
   --resume                  上游启用 -resume（默认）
   --no-resume               上游禁用 -resume
   --resume-session ID       恢复指定 Nextflow session（高级选项）
-  --upstream-only           仅跑上游（默认行为）
+  --upstream-only           仅跑上游，即使已提供 contrast 或启用位点分析
   --align-only              仅做 FastP/FastQC、基因 STAR/HISAT2 比对和 BAM/QC；跳过 counts、TE 和下游
   --downstream              仅跑下游
   --downstream-only         同 --downstream
@@ -82,7 +82,8 @@
   --run-salmonte BOOL       默认 false；实验性兼容模块
   --run-multiqc BOOL       默认 true；汇总 FastQC、比对、计数和 Picard QC
   --multiqc-cmd PATH       MultiQC 可执行文件；默认使用 config 中的 multiqc_cmd
-  --run-telescope BOOL    默认 true；基于贝叶斯EM模型重分配multi-mapped TE reads
+  --run-telescope BOOL    默认 true；定量结果供 Telescope 亚家族等汇总分析使用
+  --run-te-locus BOOL     默认 false；一起开启 TElocal/Telescope 定量及位点下游
   --run-fastqc BOOL       默认 true；对原始 FASTQ 运行 FastQC（fastp 同时提供 clean FASTQ QC）
   --run-rnaseq-metrics BOOL  默认 true；Picard RNA-seq 区域分布和偏倚指标
   --ref-flat FILE         可选；不提供时自动由基因 GTF 生成
@@ -110,6 +111,7 @@
   --no-resume-modules      下游强制全部重算：不使用断点续跑（等价 --resume-modules false）
   --resume-modules BOOL    下游断点续跑：true|false；默认 auto（同目录存在成功的上次运行且签名一致时沿用，跳过已成功模块）
                            注意：与上游 nextflow 的 --resume / --no-resume 无关，后者控制比对等上游步骤
+  --run-telescope-locus-de BOOL  默认 false；在下游加入 Telescope 位点差异分析
   --only-tools STR          仅运行指定下游模块，逗号分隔；例如 TE_TEtranscripts
   --skip-tools STR          跳过指定下游模块，逗号分隔；例如 TE_TElocal,TE_TEcount
   --partial-input-policy STR  skip|error|allow，默认 skip；缺样本时默认整模块跳过

@@ -1,1 +1,14 @@
-
+--comparison-panels-only
+--group-contrast-file
+--legacy-reference
+--locus-atlas-only
+--macs-se-extsize
+--macs-se-nomodel
+--offline-max-mib
+--peak-comparison-only
+--peaks-tracks-only
+--publication-manifest
+--report-only
+--report-output
+--skip-bw-cor
+--verify-index-content

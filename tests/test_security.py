@@ -6,7 +6,6 @@ from contextlib import redirect_stdout
 from io import StringIO
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -17,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "common"))
 import lab_runtime
+import project_runtime
 import remote_guard
 
 
@@ -104,7 +104,9 @@ class InstalledSkills(unittest.TestCase):
         self.append_config("LAB_EXEC_SU=1")
         self.assertEqual(self.result(self.pod_script("lab_pod")), "analysis")
         self.assertEqual(self.result(self.pod_script("lab_exec -- 'id'")), "checked shell")
-        self.assertEqual(self.result(self.pod_script("lab_exec_stdin 'printf test' analysis")), "printf test")
+        self.rejected(self.pod_script("lab_exec -- 'touch unexpected'"), "use plan-exec")
+        cmd = "printf test | lab_exec_stdin --project /home/tester/project --confirm " + "a" * 64
+        self.assertEqual(self.result(self.pod_script(cmd)), "test")
         shell = [r["payload"] for r in self.records() if "payload" in r]
         self.assertEqual([r["mode"] for r in shell], ["shell", "shell"])
         self.assertEqual([r["uid"] for r in shell], [1201, 1201])
@@ -127,8 +129,9 @@ class InstalledSkills(unittest.TestCase):
 
     def test_pipeline_write_scope_and_extra_fail_before_kubernetes(self):
         for extra, reason in [
-            (["--results", "/home/maintainer/Lab/out"], "below /home/tester/lab-results"),
-            (["--results", "/home/tester/lab-results-old/out"], "below /home/tester/lab-results"),
+            (["--results", "/home/maintainer/Lab/out"], "below /home/tester"),
+            (["--results", "/home/tester"], "below /home/tester"),
+            (["--results", "/home/tester/project", "--work", "/home/tester/elsewhere"], "below /home/tester/project"),
             (["--results", "/home/tester/lab-results/../other"], "literal components"),
             (["--results", "/home/tester/lab-results/tester", "--extra", "--example"], "was removed"),
             (["--results", "/home/tester/lab-results/tester", "--padj", "0.05"], "unexpected"),
@@ -146,28 +149,40 @@ class InstalledSkills(unittest.TestCase):
             ("atacseq", "--outdir", ["--preset", "quick"]),
         ]:
             with self.subTest(skill=skill):
-                args = ["run", role, f"/home/tester/lab-results/{skill}",
+                args = ["--use-existing", "run", role, f"/home/tester/my-project/{skill}",
                         "--fastq", "/home/tester/reads", "--species", "hg38", "--resume", *extra]
                 self.result(self.adapter(skill, "plan", *args))
                 self.assertEqual(self.records()[-1]["payload"]["mode"], "plan")
+                self.assertFalse((self.cfg.parent / "adapt").exists() and skill == "rnaseq")
                 self.result(self.adapter(skill, "refresh"))
                 self.result(self.adapter(skill, "check", "--deep"))
-                plan = self.result(self.adapter(skill, "plan", *args))
-                self.assertEqual(shlex.split(plan)[2:], ["run", *args])
+                plan = json.loads(self.result(self.adapter(skill, "plan", *args)))
                 payload = self.records()[-1]["payload"]
                 self.assertEqual(payload["mode"], "plan")
                 self.assertIn("--resume", payload["argv"])
                 self.assertEqual(payload["reads"], [["/home/tester/reads", "fastq"]])
-                self.result(self.adapter(skill, "run", *args))
+                self.result(self.adapter(skill, "run", "--confirm", plan["plan_id"], *args))
                 self.assertEqual(self.records()[-1]["payload"]["mode"], "pipeline")
         self.assertEqual(len(list((self.cfg.parent / "adapt").glob("*.json"))), 3)
 
     def test_incompatible_help_stops_before_execution(self):
-        self.rejected(self.adapter("rnaseq", "run", "run", "--fastq", "/home/tester/reads",
+        self.rejected(self.adapter("rnaseq", "run", "--confirm", "a" * 64, "run", "--fastq", "/home/tester/reads",
                                    "--results", "/home/tester/lab-results/project", "--species", "hg38",
                                    scenario="incompatible"), "DRIFT")
         self.assertFalse((self.cfg.parent / "adapt").exists())
         self.assertFalse(any(row.get("payload", {}).get("mode") == "pipeline" for row in self.records()))
+
+    def test_fresh_run_disables_native_resume_defaults(self):
+        for skill, output, options in (
+            ("rnaseq", "--results", []), ("cutrun", "--outdir", ["--assay", "cutrun"]),
+            ("atacseq", "--outdir", []),
+        ):
+            with self.subTest(skill=skill):
+                self.result(self.adapter(skill, "plan", "run", output, "/home/tester/project",
+                                         "--fastq", "/home/tester/reads", "--species", "hg38", *options))
+                argv = self.records()[-1]["payload"]["argv"]
+                self.assertIn("--no-resume", argv)
+                self.assertNotIn("--resume", argv)
 
     def test_installed_snapshots_cover_every_required_file(self):
         for skill in ("rnaseq", "cutrun", "atacseq"):
@@ -181,7 +196,7 @@ class InstalledSkills(unittest.TestCase):
 
     def test_pipeline_never_uses_cached_flags_after_verification_failure(self):
         self.result(self.adapter("rnaseq", "refresh"))
-        args = ["run", "run", "--fastq", "/home/tester/reads",
+        args = ["run", "--confirm", "a" * 64, "run", "--fastq", "/home/tester/reads",
                 "--results", "/home/tester/lab-results/run-1", "--species", "hg38"]
         self.rejected(self.adapter("rnaseq", *args, scenario="hashes-down"), "cannot read reviewed files")
         modes = [r["payload"]["mode"] for r in self.records() if "payload" in r]
@@ -197,11 +212,11 @@ class InstalledSkills(unittest.TestCase):
     def test_gpu_plan_and_submit_use_nonprivileged_pod_without_secret_data(self):
         args = self.gpu_fixture()
         self.assertEqual(self.result(self.gpu("check")), "GPU_ENV_READY")
-        self.result(self.gpu("plan", *args))
+        plan = json.loads(self.result(self.gpu("plan", *args)))
         creates = [row["command"] for row in self.records() if row.get("command", [None])[0] == "create"]
         self.assertEqual(sum("--dry-run=server" in call for call in creates), 1)
         self.assertEqual(len([row for row in self.records() if "job" in row]), 1)
-        self.result(self.gpu("submit", *args))
+        self.result(self.gpu("submit", "--confirm", plan["plan_id"], *args))
         job = [row["job"] for row in self.records() if "job" in row][-1]
         spec = job["spec"]["template"]["spec"]
         self.assertEqual(lab_runtime.pod_identity(spec, "analysis"), (1201, 1201))
@@ -216,7 +231,8 @@ class InstalledSkills(unittest.TestCase):
         script = self.skills / "med-gpu-job-lab/scripts/render_values.sh"
         self.rejected(self.call("bash", script, "--cleanup", marker), "retired")
         self.assertEqual(marker.read_text(), "keep")
-        self.rejected(self.gpu("submit", *self.gpu_fixture(), scenario="mutated-job"), "non-root UID/GID")
+        self.rejected(self.gpu("submit", "--confirm", "a" * 64, *self.gpu_fixture(),
+                               scenario="mutated-job"), "non-root UID/GID")
         creates = [row["command"] for row in self.records() if row.get("command", [None])[0] == "create"]
         self.assertEqual(len(creates), 1)
         self.assertIn("--dry-run=server", creates[0])
@@ -225,7 +241,7 @@ class InstalledSkills(unittest.TestCase):
         args = self.gpu_fixture()
         for scenario in ("mutated-job-env", "mutated-job-env-from"):
             with self.subTest(scenario=scenario):
-                self.rejected(self.gpu("submit", *args, scenario=scenario),
+                self.rejected(self.gpu("submit", "--confirm", "a" * 64, *args, scenario=scenario),
                               "admission added environment variables or sources")
         creates = [row["command"] for row in self.records() if row.get("command", [None])[0] == "create"]
         self.assertEqual(len(creates), 2)
@@ -327,7 +343,7 @@ class LocalGuards(unittest.TestCase):
         fake_home.mkdir()
         code = self.root / "read-only"
         code.mkdir()
-        (code / "wrapper.sh").write_text("# fixture")
+        (code / "wrapper.sh").write_text("printf 'fixture\\n'\n")
         reads = fake_home / "reads"
         reads.mkdir()
         cfg = lab_runtime.validate_config({"LAB_CLUSTER_USER": "tester"})
@@ -337,12 +353,13 @@ class LocalGuards(unittest.TestCase):
                    LAB_NEXTFLOW=str(code / "wrapper.sh"), LAB_CHIPSEQ_ENV=str(code))
         proof = {"git_head": "fake", "files": {"wrapper.sh": "0" * 64}}
         output = fake_home / "results/project"
-        launch = fake_home / "work/project"
+        work = output / "_automation/work"
         request = {
             "cfg": cfg, "mode": "plan", "uid": self.uid, "gid": os.getgid(), "pipeline": "atac",
             "code": str(code), "files": ["wrapper.sh"], "argv": ["wrapper.sh"],
-            "expected": proof, "launch": str(launch), "output": str(output),
-            "write": [str(output)], "reads": [[str(reads), "fastq"]],
+            "expected": proof, "output": str(output), "action": "run",
+            "options": {"species": "hg38"}, "target": {"pod": "fixture"}, "use_existing": False,
+            "reads": [[str(reads), "fastq"]],
         }
         with mock.patch.multiple(remote_guard, verify_identity=mock.DEFAULT, mount_table=mock.DEFAULT,
                                  hashes=mock.DEFAULT), mock.patch.object(
@@ -350,18 +367,58 @@ class LocalGuards(unittest.TestCase):
             with mock.patch.object(remote_guard.hashes, "return_value", proof):
                 umask = os.umask(0o077)
                 try:
-                    remote_guard.main(request)
+                    with redirect_stdout(StringIO()) as output_stream:
+                        remote_guard.main(request)
+                    plan = json.loads(output_stream.getvalue())
+                    self.assertEqual(plan["work"], str(work))
                     self.assertFalse(output.exists())
-                    self.assertFalse(launch.exists())
                     self.assertFalse((fake_home / "scratch").exists())
+                    with self.assertRaisesRegex(ValueError, "plan changed"):
+                        remote_guard.main(dict(request, mode="pipeline", confirm="b" * 64))
+                    self.assertFalse(output.exists())
                     output.parent.mkdir()
                     output.symlink_to(reads)
                     with self.assertRaisesRegex(ValueError, "symlink or non-directory"):
                         remote_guard.main(dict(request, mode="pipeline"))
-                    self.assertFalse(launch.exists())
+                    self.assertFalse(work.exists())
                     self.assertEqual(list(reads.iterdir()), [])
+                    output.unlink()
+                    with redirect_stdout(StringIO()) as output_stream:
+                        remote_guard.main(request)
+                    plan = json.loads(output_stream.getvalue())
+                    self.assertEqual(remote_guard.main(dict(request, mode="pipeline", confirm=plan["plan_id"])), 0)
+                    (record,) = project_runtime.records(output)
+                    self.assertEqual(record["exit_code"], 0)
+                    self.assertEqual((project_runtime.run_directory(output) / record["run_id"] / "run.log").read_text(),
+                                     "fixture\n")
+                    with self.assertRaisesRegex(ValueError, "project already exists"):
+                        remote_guard.main(request)
                 finally:
                     os.umask(umask)
+
+    def test_cache_seeding_keeps_shared_source_and_existing_private_file(self):
+        source = self.root / "shared.rds"
+        source.write_bytes(b"shared")
+        dest = self.root / "private.rds"
+        seed = {"source": str(source), "destination": str(dest), "sha256": remote_guard.checksum(source)}
+        remote_guard.seed_caches([seed])
+        dest.write_bytes(b"private")
+        with self.assertRaises(FileExistsError):
+            remote_guard.seed_caches([seed])
+        self.assertEqual(source.read_bytes(), b"shared")
+        self.assertEqual(dest.read_bytes(), b"private")
+
+    def test_result_evidence_uses_run_baselines_instead_of_clock(self):
+        path = self.root / "result.tsv"
+        path.write_text("result")
+        signature = project_runtime.file_stamp(path)
+        record = {"started_ns": signature[3] + 10**12, "artifacts_before": {}}
+        self.assertTrue(project_runtime.new_evidence(path, signature, record))
+        record.update(finished_at="complete", artifacts_after={str(path): signature})
+        path.write_text("a later run has replaced this result")
+        self.assertFalse(project_runtime.new_evidence(path, project_runtime.file_stamp(path), record))
+        record["artifacts_before"][str(path)] = signature
+        self.assertFalse(project_runtime.new_evidence(path, signature, record))
 
     def test_ssh_requires_matching_pod_and_nonroot_user(self):
         with self.assertRaisesRegex(ValueError, "different Pod"):

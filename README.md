@@ -52,7 +52,7 @@ python3 "$SKROOT/rnaseq-pipeline-lab/scripts/pipeline_adapt.py" check --deep
 
 升级时用 `--force --no-config`，在已有配置中填写 `LAB_SSH_HOST=LabPod`，并将旧的 `LAB_SCRATCH` 改为本人 home 下的私有目录。配置默认维护者为 machicheng，`LAB_CLUSTER_USER` 始终填本人。
 
-SSH 模式核对 API 账号、Pod 主机名、实际 UID/GID 和 home，并限制进程提权。Agent 仅可读取共享资源和原始输入，写入范围限于本人项目与私有缓存。共享路径自检验证可读性，系统级防写依赖挂载和 ACL。RNA-seq 还会检查 `/tmp/本人账号/nextflow` 的父目录权限。GPU Job 仍需个人 PVC 和镜像拉取凭据。
+SSH 模式核对 API 账号、Pod 主机名、实际 UID/GID 和 home，并限制进程提权。共享路径自检验证可读性，系统级防写依赖挂载和 ACL。GPU Job 需要个人 PVC 和镜像拉取凭据。
 
 ## 安装和升级
 
@@ -76,8 +76,6 @@ LAB_NAMESPACE=zhaoslab-lab-example
 LAB_KUBE_CONTEXT=
 LAB_POD=
 LAB_CONTAINER=
-LAB_WORK_ROOT=/home/lab-example/lab-work
-LAB_RESULTS_ROOT=/home/lab-example/lab-results
 LAB_SCRATCH=/tmp/lab-example
 ```
 
@@ -91,28 +89,30 @@ bash "$SKROOT/med-pod-exec-lab/scripts/check_remote_env.sh"
 
 `REMOTE_ENV_READY` 表示当前实际身份、共享挂载和本人写入目录通过本次检查。检查不会创建目录。平台默认 Pod 请使用上面的 SSH 登录方式。
 
-## 运行分析
+## 确认项目后运行
 
-严格模式要求 FASTQ 输入树以只读方式挂载，内部链接须指向树内。建议个人输入也使用独立只读挂载，避免在容器内暴露同一数据的可写路径。
-
-三条 pipeline 均通过 `pipeline_adapt.py`。先用 `check --deep` 检查版本和参数。版本变化时自动读取只读管线的帮助，匹配已支持的参数别名并缓存。遇到 `DRIFT` 时停止并联系维护者检查接口。参数语义、默认行为和新增必填项仍需维护者核对。快照更新写入本人本机的私有缓存。适配器只接受经过定义和校验的参数，遇到未支持的 flag 时更新并审查 `adapt_spec.json`。
+1. 使用本人账号。缺少输入、输出、样本设计或运行阶段时先问用户。结果目录必须由用户给出并确认，使用本人 home 下的项目绝对路径。
+2. 执行 `plan`，把版本、目录、已有结果的影响、资源参数和额外写入路径给用户核对。严格模式要求 FASTQ 输入树以只读方式挂载。SSH 模式按只读方式使用原件，建议以只读挂载或 ACL 执行防写。
+3. 用户同意本次具体操作后，用计划中的完整 `plan_id` 执行同一参数。目标 Pod、版本、参数、输入路径、既有项目或设计变化时重新计划。已有目录需显式使用 `--use-existing`，续跑、重算和可能覆盖的范围先说明。
+4. 用 `progress` 查看阶段与日志，结束后用 `verify` 和 `report` 核对状态、产物路径与新旧。删除、移动、覆盖已有用户文件或修改权限时，逐项说明影响并另行确认。
 
 ```bash
 RNA="$SKROOT/rnaseq-pipeline-lab/scripts/pipeline_adapt.py"
-result="$LAB_RESULTS_ROOT/project-rna"
-work="$LAB_WORK_ROOT/project-rna"
-fastq="/mnt/data1/lanPublic/input/project/fastq"
-
-python3 "$RNA" check --deep
-python3 "$RNA" plan run --fastq "$fastq" --results "$result" --work "$work" \
-  --species hg38 --strand reverse --resume --background
-python3 "$RNA" run run --fastq "$fastq" --results "$result" --work "$work" \
-  --species hg38 --strand reverse --resume --background
+# RESULT_DIR、FASTQ_DIR、SPECIES 和 STRAND 由用户提供或确认。
+rna_args=(--fastq "$FASTQ_DIR" --results "$RESULT_DIR" --species "$SPECIES"
+          --strand "$STRAND" --background)
+python3 "$RNA" plan run "${rna_args[@]}"
+# 用户确认计划后，将返回的 plan_id 赋给 PLAN_ID。
+python3 "$RNA" run --confirm "$PLAN_ID" run "${rna_args[@]}"
+python3 "$RNA" progress --results "$RESULT_DIR"
+python3 "$RNA" verify --results "$RESULT_DIR"
 ```
 
-`plan` 会检查 Pod 内实际路径并打印一条在本机运行的命令。`run` 会重新核对身份、版本和路径，再建立工作目录并启动分析。CUT&RUN 和 ATAC-seq 的 manifest 初始化、预览及下游示例见各自的 Skill。运行前核对样本设计及对照，尤其是 CUT&RUN 的 IgG/Input 和 RNA-seq 的 case/control。
+管线使用原生的阶段目录。Work 默认是 `结果目录/_automation/work`，Skill 的运行记录和私有缓存放在 `结果目录/_automation/skills`。RNA-seq 上游的原生 Nextflow launcher 还使用 `/tmp/本人账号/nextflow`，计划会明确列出。其下游从共享缓存读取经过核对的文件，按计划复制到项目内，已有私有缓存保留。项目工作缓存不可跨项目复用。
 
-Pod 常规诊断可以使用 `lab_pod` 和 `lab_exec -- 'id && pwd'`。CPU/GPU Job 通过非特权 Job 入口提交，具体参数见 [GPU 使用说明](med-gpu-job-lab/SKILL.md)。
+适配器在版本变化时读取已知入口的帮助，并匹配已支持的参数。日常使用的 `check`、`plan` 和查询不会写入本地快照缓存。手动 `refresh` 时才保存本机私有快照。维护者负责审阅参数语义、默认值、输入契约和内部写入行为。遇到 `DRIFT` 时报告受影响入口和参数。
+
+项目查询使用 `status`、`progress`、`logs`、`verify`、`report`，均可用 `--run-id` 选指定运行。要停用已确认的任务，先执行 `plan-stop`，经用户同意后用 `stop --confirm` 提交停止请求，再复核状态。一般身份诊断用 `lab_exec -- 'id && pwd'`，项目脚本和 CPU/GPU Job 的批准流程见对应 Skill。
 
 ## 权限边界与发布验收
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-08 Project-scoped execution
+
+- Added read-only planning and explicit confirmation for analysis, project scripts, and Job submission.
+- Kept work in the native result layout and recorded progress, terminal status, and artifact evidence per run.
+- Verified current pipeline entrypoints and added support for selected TE locus, reporting, and ATAC parameters.
+- Added project-scoped RNA cache seeding from shared data and preserved non-root SSH support.
+
 ## 2026-12-07 Security hardening
 
 - Fixed the remote preflight for standard Conda layouts and completed snapshot hashes for the reviewed RNA-seq and CUT&RUN revisions.

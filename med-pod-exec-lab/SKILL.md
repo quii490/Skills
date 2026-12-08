@@ -14,10 +14,8 @@ POD="$(lab_pod)"
 lab_exec "$POD" -- 'id && pwd'
 ```
 
-平台 Pod 通过配置 LAB_SSH_HOST 使用本人的 SSH 别名。仅经 lab_exec 或 lab_exec_stdin 操作。禁止直接 kubectl exec、su、sudo 和切换用户。账号或 Pod 身份不符时停止。SSH 模式只验证共享路径可读，Agent 必须将共享目录和输入视作只读。未配置 SSH 时采用严格非特权 Pod 校验。多个 Running Pod 时设置 `LAB_POD`，多容器时设置 `LAB_CONTAINER`。
+平台 Pod 通过配置 LAB_SSH_HOST 使用本人的 SSH 别名。使用本 Skill 的身份校验入口。禁止直接 kubectl exec、su、sudo 和切换用户。账号或 Pod 身份不符时停止。SSH 模式只验证共享路径可读，Agent 必须将共享目录和输入视作只读。未配置 SSH 时采用严格非特权 Pod 校验。多个 Running Pod 时设置 `LAB_POD`，多容器时设置 `LAB_CONTAINER`。
 
-用 `lab_exec [pod] -- 'command'` 运行单条 Shell 命令。用 `lab_exec_stdin "$script" "$POD"` 发送已审阅的脚本。两种方式都经过同一身份校验。用 pipeline 对应的 `run` 入口启动三条组学分析。不要把其 `plan` 打印的本机命令交给远端 Shell。
+日常身份诊断使用 `lab_exec -- 'id && pwd'`。需要运行本人项目脚本时，先用 `lab_plan_exec --project "$PROJECT_DIR" -- "$SCRIPT"` 查看计划。先给用户列出会新建、写入和覆盖的具体路径，再取得确认。使用 `lab_run_exec --project "$PROJECT_DIR" --confirm "$PLAN_ID" -- "$SCRIPT"` 执行同一脚本。脚本文本也可通过 stdin 交给 `lab_plan_exec --stdin` 和 `lab_exec_stdin`，并提供同一项目和确认码。脚本使用本人项目作为工作目录。任意脚本的权限边界依赖存储 ACL，Agent 仍需逐项审阅实际行为。
 
-写入前核对请求授权、所属 namespace 和绝对路径。把脚本、临时文件、日志和产物放在本人项目内。保持共享代码、Conda 环境、参考及原始数据只读。对于已有文件，先获得具体删除、移动、覆盖或权限修改的许可。禁止集群目录递归删除。
-
-用限定路径的 `tail` 或项目状态文件监控任务。停止任务前确认用户已授权、PID 属于本人且与目标任务吻合。避免按关键词批量杀进程。
+保留共享代码、环境、参考和原始数据只读。修改、移动、删除或覆盖已存在的文件前，列出来源、目标及影响，单独向用户确认。禁止递归删除项目目录和按关键词批量结束进程。组学任务通过对应 pipeline Skill 的计划、运行和查询入口处理。

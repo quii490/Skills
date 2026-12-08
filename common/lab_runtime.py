@@ -275,10 +275,21 @@ class Cluster:
     def remote(self, request: dict, *, pod: str = "", stdin: str | None = None,
                capture: bool = False) -> subprocess.CompletedProcess:
         identity = self.select(pod)
+        source = REMOTE_GUARD.read_text()
+        if request["mode"] in {"plan", "pipeline", "inspect"}:
+            driver = REMOTE_GUARD.with_name("project_runtime.py").read_text()
+            source = ("import types, sys\n"
+                      "module = sys.modules['project_runtime'] = types.ModuleType('project_runtime')\n"
+                      f"exec(compile({driver!r}, 'project_runtime.py', 'exec'), module.__dict__)\n"
+                      + source)
+        request = dict(request, target={
+            "context": self.base[1], "pod": self.pod, "pod_uid": self.pod_uid,
+            "container": self.container, "namespace": self.cfg["LAB_NAMESPACE"],
+        })
         if identity is None:
             user = self.cfg["LAB_CLUSTER_USER"]
             payload = dict(request, cfg=self.cfg, ssh_pod=self.pod)
-            remote = shlex.join(["python3", "-I", "-S", "-B", "-c", REMOTE_GUARD.read_text(),
+            remote = shlex.join(["python3", "-I", "-S", "-B", "-c", source,
                                  json.dumps(payload)])
             cmd = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
                    "-o", "ConnectTimeout=10", "-l", user, self.cfg["LAB_SSH_HOST"], remote]
@@ -289,7 +300,7 @@ class Cluster:
         cmd = [*self.base, "--request-timeout=120s", "exec", self.pod, "-c", self.container]
         if stdin is not None:
             cmd.append("-i")
-        cmd.extend(["--", "python3", "-I", "-S", "-B", "-c", REMOTE_GUARD.read_text(),
+        cmd.extend(["--", "python3", "-I", "-S", "-B", "-c", source,
                     json.dumps(payload)])
         return subprocess.run(cmd, input=stdin, capture_output=capture, text=True, check=False)
 
@@ -300,10 +311,14 @@ def main() -> int:
     sub.add_parser("config")
     sub.add_parser("pod")
     sub.add_parser("check")
-    execute = sub.add_parser("exec")
-    execute.add_argument("--pod", default="")
-    execute.add_argument("--stdin", action="store_true")
-    execute.add_argument("script", nargs="?")
+    for name in ("exec", "plan-exec"):
+        execute = sub.add_parser(name)
+        execute.add_argument("--pod", default="")
+        execute.add_argument("--stdin", action="store_true")
+        execute.add_argument("--project")
+        if name == "exec":
+            execute.add_argument("--confirm")
+        execute.add_argument("script", nargs="?")
     args = parser.parse_args()
     cfg = load_config()
     if args.command == "config":
@@ -319,7 +334,15 @@ def main() -> int:
         return cluster.remote({"mode": "check"}).returncode
     if bool(args.script) == args.stdin:
         raise LabError("provide exactly one shell command or --stdin")
-    request = {"mode": "shell", "script": args.script}
+    project = owned_path(args.project, cfg["LAB_HOME"], "--project") if args.project else None
+    diagnostics = {"id", "id -u", "id -un", "pwd", "id && pwd", "uname -n", "date -u"}
+    plan = args.command == "plan-exec"
+    if not project and (plan or args.stdin or args.script not in diagnostics):
+        raise LabError("use plan-exec with --project for a script; only basic identity diagnostics run directly")
+    if project and not plan and not getattr(args, "confirm", None):
+        raise LabError("obtain and approve the current shell plan before execution")
+    request = {"mode": "shell", "script": args.script, "project": project, "plan": plan,
+               "confirm": getattr(args, "confirm", None)}
     return cluster.remote(request, pod=args.pod, stdin=sys.stdin.read() if args.stdin else None).returncode
 
 

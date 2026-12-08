@@ -1,60 +1,9 @@
-# 共享环境的通用坑（所有 pipeline-lab 适用）
+# 共享管线的项目操作
 
-## P1. 维护者的目录只读
-
-`/home/machicheng`（代码、conda、reference、results）属于维护者。你的账号只在 `zhaoslab` 组，能读/执行，**不能写**。任何 `conda install`、`pip install`、`R CMD INSTALL`、`__pycache__`、`.Rhistory`、`_automation` 都不能落到那里。
-
-核查：
-
-```bash
-test -w /home/machicheng && echo "UNEXPECTED writable" || echo "read-only OK"
-```
-
-## P2. 输出目录必须是自己的
-
-pipeline 默认会写 `results/_automation`、`plots/`、`09_downstream/` 等。统一用：
-
-```bash
-RES=$LAB_RESULTS_ROOT/<project>
-WORK=$LAB_WORK_ROOT/<project>
-```
-
-不要直接对 `/home/machicheng/.../results` 跑会写目录的 wrapper；只读源要么做软链镜像，要么直调下游 R 指定 `--outdir`。
-
-## P3. conda 环境只读，缓存要外移
-
-直接调用 `$LAB_UPSTREAM_ENV/bin/STAR`、`$LAB_DOWNSTREAM_ENV/bin/Rscript`、`$LAB_CHIPSEQ_ENV/bin/bowtie2`，不要 `conda activate` 后安装包。设置：
-
-```bash
-export TMPDIR="$LAB_SCRATCH/<project>"
-export NXF_HOME="$LAB_WORK_ROOT/nextflow"
-export R_USER_CACHE_DIR="$LAB_WORK_ROOT/.cache/R"
-export MPLCONFIGDIR="$LAB_WORK_ROOT/.cache/matplotlib"
-mkdir -p "$TMPDIR" "$NXF_HOME" "$R_USER_CACHE_DIR" "$MPLCONFIGDIR"
-```
-
-## P4. Nextflow 的 launch/cache 不能共用
-
-`-resume` 依赖**启动目录**里的 `.nextflow/history`，不是 work dir。每个项目固定自己的 `NXF_HOME`/launch 目录；不要用别人的 `/tmp/.../launch`。
-
-## P5. `/tmp` 是共享且临时的
-
-用 `/tmp/$LAB_CLUSTER_USER/<project>`，不要用 `/tmp/cutrun-nextflow` 这类全局名。pod 重建后 `/tmp` 丢失，resume 历史也会丢。
-
-## P6. 不要杀别人的进程
-
-共享 pod 上 `pkill -f` 会匹配到自己的 exec 命令，也可能杀掉别人的任务。只用精确 PID，并且只停自己启动的。
-
-## P7. 参考基因组的路径是维护者的
-
-STAR/HISAT2/bowtie2 索引、GTF、TE 注释都在 `$LAB_REFERENCE`。可以读，不要复制到自己的 home（占空间）；需要自定义索引时放到 `$LAB_WORK_ROOT/reference`。
-
-## P8. 代码会变
-
-维护者更新 pipeline 后，参数/默认值可能变化。每次开工先：
-
-```bash
-python3 scripts/pipeline_adapt.py check
-```
-
-`DRIFT` 时运行 `refresh`，用 `pipeline_adapt.py plan` 重新生成命令，并读 `references/generated/help.txt`；不要凭旧记忆执行。
+1. 用本人 Kubernetes 和 SSH 账号，保持普通用户权限。共享代码、环境、参考、原始 FASTQ 和维护者缓存只读使用。仅集群挂载和文件权限能够对底层程序强制防写。
+2. 先请用户确认结果目录、输入、物种、对照或样本设计。用适配器 `plan` 展示实际目录、资源、缓存副本和已有结果的影响。收到确认才用 `run --confirm` 启动。预览、设计生成、dry-run 和下游都可能写文件。
+3. 用 `--use-existing` 前向用户确认本次会复用或更新哪些已存在的产物。未确认的路径、文件移动、删除、权限调整和强制重算都先停下来询问。共享结果需要复用时，先确认要读的文件及本人的目标项目。
+4. 最新运行的日志和状态在 `结果目录/_automation/skills/runs/<run-id>/`，保留管线原生的 work、日志和结果布局。使用 `progress`、`logs`、`verify` 和 `report`，核对进程状态、最新文件、缓存及失败。缺少证据时汇报具体缺项。
+5. 续跑需保持原项目和 Nextflow 会话。旧 RNA wrapper 按结果目录末级名区分 `/tmp/本人账号/nextflow/launch`，同账号下不同项目使用不同末级名。继承旧项目的 work 或记录须在计划中核实。
+6. 版本变更会触发实时接口核验。遇到 `DRIFT` 交给维护者审阅影响，勿用任意参数绕过。需要保存本机缓存时才显式执行 `refresh`。
+7. 停止任务先查看 `plan-stop --results ... --run-id ...`，得到用户确认后执行 `stop --confirm PLAN_ID`，再查询终态。以项目和运行记录定位，禁止按名称批量结束或递归删除项目。

@@ -1,1 +1,10 @@
-
+--gsea-plot-fdr
+--gsea-plot-nes
+--gsea-plot-nes-curated
+--gsea-plot-redundancy
+--outdir
+--run-te-locus
+--run-telescope-locus-de
+--sample-table
+--te-annotation-tsv
+--tx2gene-path

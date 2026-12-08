@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -46,7 +47,7 @@ def manifest(args, cfg, identity):
         raise LabError("--script must be a nonempty command of no more than 16 KiB")
     if args.cpu < 1 or args.memory_gi < 1 or args.gpu < 0:
         raise LabError("CPU and memory must be positive and GPU count nonnegative")
-    launch = owned_path(args.workdir, cfg["LAB_WORK_ROOT"], "--workdir")
+    launch = owned_path(args.workdir, cfg["LAB_HOME"], "--workdir")
     volumes = [{"name": "tmp", "emptyDir": {}}]
     mounts = [{"name": "tmp", "mountPath": "/tmp"}]
     readonly_mounts = []
@@ -65,8 +66,7 @@ def manifest(args, cfg, identity):
             if read_only:
                 readonly_mounts.append(path)
 
-    runtime_config = dict(cfg, LAB_SCRATCH=f"{cfg['LAB_HOME']}/.med-lab/job-runtime")
-    request = dict(identity, mode="gpu", cfg=runtime_config, launch=launch, name=args.name,
+    request = dict(identity, mode="gpu", cfg=cfg, launch=launch, name=args.name,
                    readonly_mounts=readonly_mounts, script=args.script)
     resources = {"cpu": str(args.cpu), "memory": f"{args.memory_gi}Gi"}
     if args.gpu:
@@ -153,6 +153,8 @@ def main():
         action.add_argument("--cpu", type=int, default=8)
         action.add_argument("--memory-gi", type=int, default=32)
         action.add_argument("--gpu", type=int, default=1)
+        if name == "submit":
+            action.add_argument("--confirm", required=True, help="ID of the plan approved by the user")
     args = parser.parse_args()
     cfg = load_config()
     cluster = Cluster(cfg)
@@ -178,10 +180,16 @@ def main():
     render = cluster.api_json("create", "--dry-run=server", "-f", "-", "-o", "json", data=data,
                               purpose="validate the Job through server dry-run")
     verify_admission(obj, render)
+    proof = hashlib.sha256(json.dumps({"context": cluster.base[1], "job": obj}, sort_keys=True).encode()).hexdigest()
     if args.cmd == "plan":
-        print(f"Job {args.name} validated in {cfg['LAB_NAMESPACE']} "
-              f"(UID {identity['uid']}, GPU {args.gpu}, workdir {args.workdir})")
+        print(json.dumps({"plan_id": proof, "job": args.name, "namespace": cfg["LAB_NAMESPACE"],
+                          "uid": identity["uid"], "workdir": args.workdir, "script": args.script,
+                          "image": args.image, "cpu": args.cpu, "memory_gi": args.memory_gi, "gpu": args.gpu,
+                          "private_runtime": str(Path(args.workdir) / "_automation/skills/jobs" / args.name)},
+                         indent=2))
         return
+    if args.confirm != proof:
+        raise LabError("Job plan changed or was not confirmed; obtain and approve a new plan")
     created = cluster.api_json("create", "-f", "-", "-o", "json", data=data, purpose="create the Job")
     try:
         verify_admission(obj, created)

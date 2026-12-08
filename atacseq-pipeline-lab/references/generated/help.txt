@@ -1,3 +1,4 @@
+
 ===== run =====
 ATAC-seq 自动化入口：自动扫描 FASTQ -> 生成 samplesheet/contrast -> 编辑后运行 pipeline
 
@@ -101,4 +102,3 @@ ATAC-seq 自动化入口：自动扫描 FASTQ -> 生成 samplesheet/contrast -> 
   --te-track-normalization STR  CPM | RPGC | RPKM | BPM，默认 CPM
   --te-bw-binsize INT           TE relaxed bigWig bin size，默认 10
   --extra "ARGS"
-

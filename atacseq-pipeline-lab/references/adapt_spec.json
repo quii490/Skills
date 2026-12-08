@@ -6,7 +6,10 @@
     "run_pipeline.sh",
     "main.nf",
     "nextflow.config",
-    "atacseq-downstream/run_downstream_atac.R"
+    "atacseq-downstream/run_downstream_atac.R",
+    "generate_samplesheet.sh",
+    "scripts/run_atac_downstream_only.sh",
+    "atacseq-downstream/atac_functions.R"
   ],
   "entrypoints": {
     "run": [
@@ -59,6 +62,12 @@
     ],
     "work": [
       "--work-dir"
+    ],
+    "layout": [
+      "--layout"
+    ],
+    "run_nuc_phasing": [
+      "--run-nuc-phasing"
     ]
   },
   "booleans": [
@@ -75,7 +84,8 @@
         "species"
       ],
       "optional": [
-        "init"
+        "init",
+        "layout"
       ],
       "force": [
         "init"
@@ -94,7 +104,9 @@
         "background",
         "max_cpus",
         "max_mem",
-        "work"
+        "work",
+        "layout",
+        "run_nuc_phasing"
       ]
     },
     "downstream": {

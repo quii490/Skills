@@ -62,6 +62,7 @@ def stage_skill(name, parent):
     for file in ("lab_runtime.py", "remote_guard.py"):
         shutil.copy2(ROOT / "common" / file, target / "scripts")
     if name.endswith("-pipeline-lab"):
+        shutil.copy2(ROOT / "common/project_runtime.py", target / "scripts")
         shutil.copy2(ROOT / "common/shared-pitfalls.md", target / "references")
 
 

@@ -1,3 +1,4 @@
+
 ===== run =====
 ChIP-seq / CUT&RUN / CUT&Tag 自动入口：只指定 FASTQ 目录，自动生成 manifest 并运行 Nextflow。
 
@@ -60,11 +61,15 @@ ChIP-seq / CUT&RUN / CUT&Tag 自动入口：只指定 FASTQ 目录，自动生�
   --repentools-ret FILE        RepEnTools ret executable
   --repentools-target-groups SPEC  group=chip1,chip2;... mapping
   --repentools-input-samples SPEC  input1,input2 mapping
+  --macs-se-nomodel BOOL        SE only, use fixed extension instead of estimating a model
+  --macs-se-extsize INT         fixed SE extension in bp, default 250
   --macs-qvalue FLOAT           MACS -q cutoff；数值越小越严格
   --macs-pvalue FLOAT           MACS -p cutoff；设置后用 p-value 而不是 q-value
   --macs-broad-cutoff FLOAT     MACS --broad-cutoff；数值越小越严格
   --extra "ARGS"               继续传给 run_pipeline/Nextflow
-  --reference-bundle FILE      固定版本 reference_bundle.json
+  --reference-bundle FILE      选择固定版本 reference_bundle.json
+  --legacy-reference           使用 Nextflow 配置内的历史参考
+  --group-contrast-file FILE   显式指定条件对比及独立生物学重复
   --spikein-mode MODE          off | audit | relative，默认 off
   --fastq-check-limit INT      FASTQ mate 抽查条数，0=逐条全查（默认 10000）
   --spike-min-mapq INT / --spike-duplicate-policy keep|remove
@@ -73,5 +78,10 @@ ChIP-seq / CUT&RUN / CUT&Tag 自动入口：只指定 FASTQ 目录，自动生�
 
 ===== downstream =====
 Usage: run_downstream.sh --results-dir DIR [--species hg38|mm39] [--threads N] [--peak-jobs N] [--resource-tier small|standard|full] [--resume|--no-resume] [--te-methods LIST] [--repentools-ret FILE]
+Existing results: --report-only [--report-output FILE.html] [--publication-manifest FILE.json] [--offline-max-mib INT]
+Peak/track projects: --peaks-tracks-only [--skip-bw-cor]; accepts narrow and/or broad peaks plus standard bigWigs.
+Full inventory: --verify-index-content rebuilds indexes in scratch to compare content.
+Configured comparisons: manifest/peak_comparison.json. Use --peak-comparison-only to replay from peaks and tracks.
+Configured locus atlas: manifest/locus_atlas.json. Use --locus-atlas-only to replay from peaks, BAMs and tracks.
+Configured comparison panels: manifest/comparison_panels.json. Use --comparison-panels-only to publish existing matrices.
 Peak annotation: ChIPseeker by default; set PEAK_ANNOTATOR=chippeakanno for legacy ChIPpeakAnno
-

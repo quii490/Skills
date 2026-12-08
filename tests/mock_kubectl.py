@@ -78,12 +78,17 @@ def main():
             print("REMOTE_ENV_READY")
             return
         elif mode == "shell":
-            if "-i" in command:
+            if payload.get("plan"):
+                output = {"plan_id": "a" * 64}
+            elif "-i" in command:
                 print(sys.stdin.read(), end="")
+                return
             else:
                 print("checked shell")
-            return
-        elif mode in ("plan", "pipeline"):
+                return
+        elif mode == "plan":
+            output = {"plan_id": "a" * 64}
+        elif mode in ("pipeline", "inspect"):
             return
         else:
             sys.exit("mock received unknown guard mode")
