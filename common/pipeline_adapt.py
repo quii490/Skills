@@ -29,6 +29,7 @@ ENUMS = {
     "preset": {"quick", "standard", "full"},
     "levels": {"peak", "bin", "both"},
     "tier": {"small", "standard", "full"},
+    "analysis_profile": {"basic", "full"},
     "assay": {"chipseq", "cutrun", "cuttag"},
     "allow_no_control": {"true", "false"},
     "run_te_locus": {"true", "false"},
@@ -39,6 +40,7 @@ COUNT_ROLES = {"threads", "peak_jobs", "max_cpus", "heatmap"}
 NUMBER_ROLES = {"padj", "lfc", "basemean"}
 OUTPUT_ROLES = {"outdir", "results", "work", "plots"}
 MODULE_LISTS = {"only_tools", "skip_tools"}
+CUT_MODULE = re.compile(r"(?:locus_atlas|peak_comparison|comparison_panels|analysis\.[a-z][a-z0-9-]{0,62})")
 
 
 def checked(call):
@@ -183,6 +185,11 @@ def validated_args(args, spec, cfg):
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:,[A-Za-z0-9][A-Za-z0-9_-]*)*", value):
                 raise LabError(f"{token} requires comma-separated names")
             pairs[role] = value
+        elif role == "modules":
+            names = value.split(",")
+            if len(value) > 4096 or len(names) != len(set(names)) or not all(CUT_MODULE.fullmatch(n) for n in names):
+                raise LabError("--modules requires distinct supported names or analysis IDs")
+            pairs[role] = value
         else:
             raise LabError(f"{token} has no input validation rule")
     for role in required:
@@ -239,7 +246,7 @@ def main():
                              help="include existing project outputs in the reviewed write scope")
         if SPEC.parent.parent.name.startswith("rnaseq"):
             command.add_argument("--skip-shared-cache", action="store_true",
-                                 help="use existing private cache only")
+                                 help="skip copying cache files from the maintainer's shared reference path")
         else:
             command.set_defaults(skip_shared_cache=False)
         if name == "run":
@@ -256,7 +263,8 @@ def main():
             command.add_argument("--tail", type=int, default=20)
     args = parser.parse_args()
     cfg, spec = load_config(), json.loads(SPEC.read_text())
-    probe = {"code": cfg[spec["code_var"]], "files": spec["files"]}
+    probe = {"code": cfg[spec["code_var"]], "files": spec["files"],
+             "optional_files": spec.get("optional_files", [])}
     if args.cmd == "flags":
         snapshot = load_snapshot(cfg, spec)
         for entry, flags in snapshot["capabilities"].items():

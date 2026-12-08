@@ -59,10 +59,9 @@ def stage_skill(name, parent):
     # The repository links shared entrypoints to common/. The installed
     # directory gets ordinary files so it works as a standalone skill.
     shutil.copytree(ROOT / name, target, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"))
-    for file in ("lab_runtime.py", "remote_guard.py"):
+    for file in ("lab_runtime.py", "remote_guard.py", "filesystem_guard.py", "project_runtime.py"):
         shutil.copy2(ROOT / "common" / file, target / "scripts")
     if name.endswith("-pipeline-lab"):
-        shutil.copy2(ROOT / "common/project_runtime.py", target / "scripts")
         shutil.copy2(ROOT / "common/shared-pitfalls.md", target / "references")
 
 

@@ -52,7 +52,7 @@ python3 "$SKROOT/rnaseq-pipeline-lab/scripts/pipeline_adapt.py" check --deep
 
 升级时用 `--force --no-config`，在已有配置中填写 `LAB_SSH_HOST=LabPod`，并将旧的 `LAB_SCRATCH` 改为本人 home 下的私有目录。配置默认维护者为 machicheng，`LAB_CLUSTER_USER` 始终填本人。
 
-SSH 模式核对 API 账号、Pod 主机名、实际 UID/GID 和 home，并限制进程提权。共享路径自检验证可读性，系统级防写依赖挂载和 ACL。GPU Job 需要个人 PVC 和镜像拉取凭据。
+SSH 模式核对 API 账号、Pod 主机名、实际 UID/GID 和 home。分析启动前以非 root 身份验证该 Pod 支持进程级挂载隔离，再把获批写入范围以外的文件系统设为只读。GPU Job 需要由管理员配置个人 PVC 和镜像拉取凭据。
 
 ## 安装和升级
 
@@ -92,7 +92,7 @@ bash "$SKROOT/med-pod-exec-lab/scripts/check_remote_env.sh"
 ## 确认项目后运行
 
 1. 使用本人账号。缺少输入、输出、样本设计或运行阶段时先问用户。结果目录必须由用户给出并确认，使用本人 home 下的项目绝对路径。
-2. 执行 `plan`，把版本、目录、已有结果的影响、资源参数和额外写入路径给用户核对。严格模式要求 FASTQ 输入树以只读方式挂载。SSH 模式按只读方式使用原件，建议以只读挂载或 ACL 执行防写。
+2. 执行 `plan`，把版本、目录、资源参数和额外写入路径给用户核对。复用时展示 `write_scope` 的已有目录和文件、`existing_artifacts` 的已知产物以及 `cleanup_scope` 的临时文件范围。大型目录按其一级子目录汇总。分析进程中的输入、参考和共享资源以只读方式访问。
 3. 用户同意本次具体操作后，用计划中的完整 `plan_id` 执行同一参数。目标 Pod、版本、参数、输入路径、既有项目或设计变化时重新计划。已有目录需显式使用 `--use-existing`，续跑、重算和可能覆盖的范围先说明。
 4. 用 `progress` 查看阶段与日志，结束后用 `verify` 和 `report` 核对状态、产物路径与新旧。删除、移动、覆盖已有用户文件或修改权限时，逐项说明影响并另行确认。
 
@@ -108,7 +108,7 @@ python3 "$RNA" progress --results "$RESULT_DIR"
 python3 "$RNA" verify --results "$RESULT_DIR"
 ```
 
-管线使用原生的阶段目录。Work 默认是 `结果目录/_automation/work`，Skill 的运行记录和私有缓存放在 `结果目录/_automation/skills`。RNA-seq 上游的原生 Nextflow launcher 还使用 `/tmp/本人账号/nextflow`，计划会明确列出。其下游从共享缓存读取经过核对的文件，按计划复制到项目内，已有私有缓存保留。项目工作缓存不可跨项目复用。
+管线使用原生的阶段目录。Work 默认是 `结果目录/_automation/work`，Skill 的运行记录和私有缓存放在 `结果目录/_automation/skills`。RNA-seq 正式上游的原生 Nextflow launcher 还使用 `/tmp/本人账号/nextflow`，计划会明确列出。其下游从共享缓存读取经过核对的文件，按计划复制到项目内，已有私有缓存保留。各项目使用自己的工作缓存。
 
 适配器在版本变化时读取已知入口的帮助，并匹配已支持的参数。日常使用的 `check`、`plan` 和查询不会写入本地快照缓存。手动 `refresh` 时才保存本机私有快照。维护者负责审阅参数语义、默认值、输入契约和内部写入行为。遇到 `DRIFT` 时报告受影响入口和参数。
 

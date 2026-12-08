@@ -1,5 +1,6 @@
 --allo-command
 --allow-no-control
+--analysis-profile
 --assay
 --background
 --broad-cutoff
@@ -28,6 +29,7 @@
 --make-te-locus-best-track
 --make-te-tracks
 --manifest
+--modules
 --no-auto-control
 --no-resume
 --offline-max-mib

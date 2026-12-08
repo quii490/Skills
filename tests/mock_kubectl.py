@@ -74,6 +74,10 @@ def main():
             return
         elif mode == "identity":
             output = {"uid": payload["uid"], "gid": payload["gid"]}
+        elif mode == "job-project":
+            output = {"path": payload["output"], "entries": [], "revision": "stable-project"}
+            if scenario == "gpu-existing":
+                output["entries"].append({"path": payload["output"] + "/existing.txt"})
         elif mode == "check":
             print("REMOTE_ENV_READY")
             return
@@ -114,6 +118,10 @@ def main():
                 spec["containers"][0]["env"] = [{"name": "UNEXPECTED_ENV", "value": "fixture"}]
             elif scenario == "mutated-job-env-from":
                 spec["containers"][0]["envFrom"] = [{"configMapRef": {"name": "fixture"}}]
+            elif scenario == "mutated-job-home":
+                mount = spec["containers"][0]["volumeMounts"][1]
+                del mount["subPath"]
+                mount["mountPath"] = "/home/tester"
     else:
         sys.exit("mock received unexpected operation")
     print(json.dumps(output))

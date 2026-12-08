@@ -120,18 +120,31 @@ def check_input_tree(source, mounts, check=None):
                 require(under(target, source), f"input link leaves its read-only tree: {path}")
 
 
-def checked_tree(root, allowed, readonly_inputs, uid, staged_at=None):
+def checked_tree(root, allowed, readonly_inputs, uid, staged_at=None, *, inventory=False):
     """Validate an existing mutable tree, including Nextflow's staged links."""
     def walk_error(error):
         raise error
 
+    summary = {"path": str(root), "entries": []}
     if not root.exists():
-        return
+        return summary
+    seen = {}
+    revision = hashlib.sha256()
     for folder, dirs, files in os.walk(root, followlinks=False, onerror=walk_error):
-        for name in dirs + files:
+        dirs.sort()
+        for name in dirs + sorted(files):
             path = Path(folder) / name
             entry = path.lstat()
             require(entry.st_uid == uid, f"another account owns an entry in the writable tree: {path}")
+            if inventory:
+                relative = path.relative_to(root)
+                section = seen.setdefault(relative.parts[0], {"path": str(root / relative.parts[0]),
+                                                               "entries": 0, "file_bytes": 0})
+                section["entries"] += 1
+                if stat.S_ISREG(entry.st_mode):
+                    section["file_bytes"] += entry.st_size
+                revision.update(json.dumps([str(relative), entry.st_dev, entry.st_ino, entry.st_mode,
+                                            entry.st_size, entry.st_mtime_ns, entry.st_ctime_ns]).encode())
             if stat.S_ISLNK(entry.st_mode):
                 target = path.resolve()
                 staged = staged_at is None or under(path, staged_at)
@@ -145,6 +158,10 @@ def checked_tree(root, allowed, readonly_inputs, uid, staged_at=None):
             require(stat.S_ISDIR(entry.st_mode) or
                     (stat.S_ISREG(entry.st_mode) and entry.st_nlink == 1),
                     f"writable tree contains a special file or a hard link: {path}")
+    if inventory:
+        summary["entries"] = sorted(seen.values(), key=lambda item: item["path"])
+        summary["revision"] = revision.hexdigest()
+    return summary
 
 
 def checksum(path):
@@ -155,14 +172,15 @@ def checksum(path):
     return sha256.hexdigest()
 
 
-def hashes(code, files, mounts, env, shared_path):
+def hashes(code, files, mounts, env, shared_path, optional=()):
     head = subprocess.run(
         ["/usr/bin/git", "--no-optional-locks", "-c", f"safe.directory={code}",
          "-C", str(code), "rev-parse", "HEAD"], env=env,
         capture_output=True, text=True, check=False,
     )
     checksums = {}
-    for name in files:
+    optional = [name for name in optional if (code / name).exists() or (code / name).is_symlink()]
+    for name in [*files, *optional]:
         path = shared_path(code / name, mounts)
         require(under(path, code) and path.is_file(), f"invalid pipeline source file: {name}")
         checksums[name] = checksum(path)
@@ -202,6 +220,16 @@ def exec_shell(script, env):
     os.execve(args[0], args, env)
 
 
+def verify_isolation():
+    from filesystem_guard import isolated_command
+
+    probe = isolated_command([], True, "/", ["/bin/true"])
+    result = subprocess.run(probe, env={"PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
+    require(result.returncode == 0, "this Pod cannot limit writes to the approved project. "
+            "Use your verified platform SSH session or ask the cluster maintainer. "
+            + result.stderr.strip())
+
+
 def run_shell(request, home, scratch, write_dir, uid):
     cfg = request["cfg"]
     if not request.get("project"):
@@ -212,22 +240,40 @@ def run_shell(request, home, scratch, write_dir, uid):
     project = Path(request["project"])
     require(project != home and under(project, home), "shell project must be below your home")
     protect_shared(project, cfg)
-    write_dir(project)
+    parent = project.parent
+    write_dir(parent)
+    write_dir(project, missing_ok=True)
+    require(not project.exists() or not any(project.iterdir()),
+            "choose a new or empty project for a custom script; use a pipeline entrypoint for existing results")
     script = request["script"] if request["script"] is not None else sys.stdin.read(65537)
-    require(0 < len(script) <= 65536 and "\0" not in script, "invalid shell script")
+    require(0 < len(script.encode()) <= 16384 and "\0" not in script,
+            "provide a nonempty shell script of at most 16 KiB")
+    verify_isolation()
+    from filesystem_guard import isolated_command
+
     runtime = project / "_automation/skills/shell"
+    entry = project.stat() if project.exists() else None
     plan = {"project": str(project), "target": request["target"], "uid": uid,
-            "script": script, "private_runtime": str(runtime)}
+            "script": script, "private_runtime": str(runtime),
+            "writable_paths": [str(project), "Private temporary filesystem at /tmp"],
+            "project_identity": [entry.st_dev, entry.st_ino] if entry else None}
     approval = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
     if request.get("plan"):
         print(json.dumps(dict(plan, plan_id=approval), indent=2, ensure_ascii=False))
         return 0
     require(request.get("confirm") == approval, "shell plan changed or was not confirmed")
+    if entry is None:
+        project.mkdir(mode=0o700)
+    else:
+        current = project.stat()
+        require((current.st_dev, current.st_ino) == (entry.st_dev, entry.st_ino),
+                "the approved shell project was replaced")
+    require(not any(project.iterdir()), "the approved shell project is no longer empty")
     write_dir(runtime, missing_ok=True)
     checked_tree(runtime, [runtime], [], uid)
     prepare_runtime(runtime, write_dir)
-    os.chdir(project)
-    exec_shell(script, environment(cfg, runtime))
+    command = isolated_command([project], True, project, ["/bin/bash", "--noprofile", "--norc", "-c", script])
+    os.execve(command[0], command, environment(cfg, runtime))
 
 
 def ssh_identity(user, home, pod):
@@ -307,7 +353,8 @@ def design_files(project, pipeline):
     files = {
         "rnaseq": ("condition.csv", "contrast.csv", "_automation/inputs/samplesheet.csv"),
         "cutrun": ("_automation/inputs/manifest.csv", "manifest/resolved_manifest.csv",
-                   "manifest/effective_settings.json", "manifest/comparison_panels.json",
+                   "manifest/effective_settings.json", "manifest/effective_reference.json",
+                   "manifest/cutrun_project.json", "manifest/comparison_panels.json",
                    "manifest/peak_comparison.json", "manifest/locus_atlas.json"),
         "atac": ("_automation/inputs/samplesheet.csv", "_automation/inputs/contrasts.csv"),
     }
@@ -369,8 +416,31 @@ def rna_downstream_arguments(cfg, project, species, mounts, shared_path):
             "--msigdb-allow-download", "false"], gtf, [gtf, te]
 
 
+def cutrun_selection(request, code, project, mounts, shared_path, env):
+    from filesystem_guard import isolated_command
+
+    name = "tools/cutrun_cli/cutrun_project.py"
+    if name not in request["expected"]["files"]:
+        return None
+    helper = shared_path(code / name, mounts)
+    require(under(helper, code), "CUT&RUN project resolver leaves the pipeline")
+    options = request["options"]
+    scope = "peaks-tracks" if options.get("peaks_tracks_only") else "full"
+    args = [sys.executable, "-I", "-S", "-B", str(helper), "--results-dir", str(project),
+            "--species", options["species"], "--scope", scope, "--default-profile", "full"]
+    for role, flag in (("analysis_profile", "--profile"), ("modules", "--modules")):
+        if role in options:
+            args.extend([flag, options[role]])
+    command = isolated_command([], True, project, args)
+    result = subprocess.run(command, env=env, capture_output=True, text=True)
+    require(result.returncode == 0, result.stderr.strip() or "cannot resolve CUT&RUN project modules")
+    species, profile, *modules = result.stdout.splitlines()
+    return {"species": species, "profile": profile, "modules": modules}
+
+
 def pipeline_execution(request, command, code, home, uid, mounts, shared_path, write_dir):
-    from project_runtime import active, checked_lock, file_stamp, plan_id, records, start
+    from filesystem_guard import isolated_command
+    from project_runtime import active, artifact_paths, checked_lock, file_stamp, plan_id, records, start
 
     cfg = request["cfg"]
     pipeline, action = request["pipeline"], request["action"]
@@ -393,12 +463,12 @@ def pipeline_execution(request, command, code, home, uid, mounts, shared_path, w
     atac_launch = None
     legacy_marker = None
     rna_downstream = pipeline == "rnaseq" and action == "downstream"
-    if pipeline == "rnaseq" and not rna_downstream:
+    rna_preview = pipeline == "rnaseq" and options.get("dry_run")
+    if pipeline == "rnaseq" and not rna_downstream and not rna_preview:
         nf = Path("/tmp") / cfg["LAB_CLUSTER_USER"] / "nextflow"
         legacy = [nf / "home", nf / "launch" / project.name]
         for path in legacy:
             write_dir(path, missing_ok=True)
-            checked_tree(path, [path], [], uid)
         legacy_marker = legacy[-1] / ".med-lab-project"
         if legacy_marker.exists():
             require(legacy_marker.is_file() and not legacy_marker.is_symlink()
@@ -411,8 +481,8 @@ def pipeline_execution(request, command, code, home, uid, mounts, shared_path, w
         atac_launch = old_atac_launch(project, runtime, cfg, options["species"])
         if atac_launch:
             write_dir(atac_launch)
-            checked_tree(atac_launch, [atac_launch], [], uid)
-            legacy.append(atac_launch)
+            if not under(atac_launch, project):
+                legacy.append(atac_launch)
     for path in (work, plots, managed):
         require(under(path, project), f"unexpected path outside the result project: {path}")
         write_dir(path, missing_ok=True)
@@ -426,24 +496,29 @@ def pipeline_execution(request, command, code, home, uid, mounts, shared_path, w
     seeds = []
     if rna_downstream:
         extras, gtf, refs = rna_downstream_arguments(cfg, project, options["species"], mounts, shared_path)
-        functions = shared_path(code / "rnaseq-downstream/rnaseq-function.R", mounts)
-        require(under(functions, code), "RNA downstream helper leaves the pipeline")
-        source = functions.read_text()
-        project_cache_only = 'Sys.getenv("RNASEQ_PROJECT_CACHE_ONLY", unset = "0") == "1"' in source
-        personal_fallback = home / ".cache/R/msigdbr"
-        require(project_cache_only or not os.access(personal_fallback, os.W_OK)
-                or not any(personal_fallback.glob("msigdb.*.rds")),
-                f"RNA would be able to write legacy sidecars outside the project: {personal_fallback}. "
-                "Use a read-only mount or ask the maintainer to disable that upstream fallback.")
         command = [*command, *extras, "--msigdb-cache-dir", str(runtime / "cache/msigdb")]
         readers.extend(refs)
         if not request.get("skip_shared_cache"):
             seeds = cache_sources(cfg, runtime, options["species"], gtf, mounts, shared_path)
-    checked_tree(project, [project], [code, *readers, Path(cfg["LAB_REFERENCE"]).resolve()], uid, staged_at=work)
+    protected_inputs = [code, *readers, Path(cfg["LAB_REFERENCE"]).resolve()]
+    scope = [checked_tree(project, [project], protected_inputs, uid, staged_at=work, inventory=True)]
+    scope.extend(checked_tree(path, [path], [], uid, inventory=True) for path in legacy)
+    for path in (project, *legacy):
+        require(not any(point != path and under(point, path) for point, _ in mounts),
+                f"write scope contains a nested mount: {path}")
     history = records(project)
     require(all(row["plan"]["pipeline"] == pipeline for row in history),
             "this result directory already contains a different Skill-managed pipeline")
     require(not any(active(record, target) for record in history), "an analysis is already active for this project")
+    if pipeline == "atac" and action in {"init", "run"}:
+        designs = [automation / "inputs" / name for name in ("samplesheet.csv", "contrasts.csv")]
+        require(sum(path.is_file() for path in designs) != 1,
+                "ATAC would regenerate both design files; complete the pair or choose a new project")
+    verify_isolation()
+    watched = artifact_paths(pipeline, project, {"plan": {"plots": str(plots)}})
+    cleanup = [runtime / "tmp"]
+    if action == "run":
+        cleanup.extend([work, runtime / "cutrun-nextflow" if pipeline == "cutrun" else automation / "tmp"])
     plan = {
         "pipeline": pipeline, "action": action, "account": cfg["LAB_CLUSTER_USER"], "uid": uid,
         "target": target, "code": str(code), "version": request["expected"], "argv": command[2:],
@@ -453,10 +528,16 @@ def pipeline_execution(request, command, code, home, uid, mounts, shared_path, w
         "work": str(work), "plots": str(plots),
         "native_logs": str(automation / "logs"), "run_records": str(managed / "runs"),
         "private_runtime": str(runtime), "extra_write_paths": [str(path) for path in legacy],
+        "write_scope": scope, "existing_artifacts": [str(path) for path in watched if path.is_file()],
+        "cleanup_scope": list(map(str, cleanup)),
         "cache_seeds": seeds, "options": options,
-        "effects": ("Pipeline may replace derived outputs and clear its own temporary files."
+        "effects": ("This action can update existing results in the listed write scopes. "
+                    "The cleanup paths are for temporary pipeline files."
                     if exists else "Create a new project and its pipeline outputs."),
     }
+    if pipeline == "cutrun" and action == "downstream":
+        plan["downstream_selection"] = cutrun_selection(
+            request, code, project, mounts, shared_path, environment(cfg, runtime))
     if request["mode"] == "plan":
         print(json.dumps(dict(plan, plan_id=plan_id(plan)), indent=2, ensure_ascii=False))
         return 0
@@ -469,7 +550,7 @@ def pipeline_execution(request, command, code, home, uid, mounts, shared_path, w
     lock = checked_lock(managed / "active.lock")
     try:
         require(records(project) == history, "another analysis changed this project after planning")
-        checked_tree(project, [project], [code, *readers, Path(cfg["LAB_REFERENCE"]).resolve()], uid, staged_at=work)
+        checked_tree(project, [project], protected_inputs, uid, staged_at=work)
         require(design_files(project, pipeline) == plan["design_sha256"], "project design changed after planning")
         for path in (managed / "runs", runtime):
             write_dir(path, create=True)
@@ -485,9 +566,9 @@ def pipeline_execution(request, command, code, home, uid, mounts, shared_path, w
             # The R entrypoint receives explicit reference files. Its REF_BASE
             # fallback for MSigDB must not point back to the maintainer's tree.
             env["REF_BASE"] = str(runtime)
-            env["RNASEQ_PROJECT_CACHE_ONLY"] = "1"
         if legacy_marker:
-            write_dir(legacy_marker.parent, create=True)
+            for path in legacy:
+                write_dir(path, create=True)
             try:
                 with legacy_marker.open("x") as file:
                     file.write(f"{project}\n")
@@ -500,6 +581,8 @@ def pipeline_execution(request, command, code, home, uid, mounts, shared_path, w
             require(under(guard, code), "CUT&RUN lock helper leaves the pipeline")
             command = [sys.executable, "-I", "-B", str(guard), "--outdir", str(project),
                        "--launch-dir", str(runtime / "cutrun-downstream"), "--lock-only", "--", *command]
+        command = isolated_command([project, *legacy], not any(under(path, Path("/tmp")) for path in legacy),
+                                   project, command)
         return start(command, env, project, project, plan, target, options.get("background", False))
     finally:
         os.close(lock)
@@ -519,7 +602,8 @@ def main(request):
         verify_identity(user, home, uid, gid, require_passwd=mode != "gpu")
     os.umask(0o077)
     write_dir = partial(write_directory, uid=uid, private_tmp=request.get("private_tmp", False))
-    write_dir(home)
+    if mode != "gpu":
+        write_dir(home)
     if mode == "identity":
         print(json.dumps({"uid": uid, "gid": gid}))
         return
@@ -532,6 +616,17 @@ def main(request):
         protect_shared(project, cfg)
         write_dir(project)
         return inspect(request, project, request["target"])
+
+    if mode == "job-project":
+        from project_runtime import file_stamp
+
+        project = Path(request["output"])
+        require(project != home and under(project, home), "Job project must be below your home")
+        protect_shared(project, cfg)
+        write_dir(project)
+        summary = checked_tree(project, [project], [], uid, inventory=True)
+        print(json.dumps(dict(summary, directory=file_stamp(project), target=request["target"])))
+        return
 
     for key in ("LAB_CONDA_BIN", "LAB_NEXTFLOW"):
         tool_dir = Path(cfg[key])
@@ -559,7 +654,9 @@ def main(request):
             if not request.get("ssh_pod"):
                 write_dir(Path("/tmp") / user / "nextflow", missing_ok=True)
             else:
-                print("SSH login verified. Shared paths checked for readability only.", file=sys.stderr)
+                print("SSH login verified. Pipeline commands require read-only isolation of shared paths.",
+                      file=sys.stderr)
+            verify_isolation()
             print("REMOTE_ENV_READY")
             return
 
@@ -569,6 +666,15 @@ def main(request):
         protect_shared(launch, cfg)
         runtime = launch / "_automation" / "skills" / "jobs" / request["name"]
         write_dir(launch)
+        require(os.statvfs("/").f_flag & os.ST_RDONLY and any(
+            point == launch and not readonly for point, readonly in mount_info),
+            "Job must mount only the approved writable project under a read-only root")
+        system_mounts = [Path("/proc"), Path("/sys"), Path("/dev")]
+        for point, readonly in mount_info:
+            require(readonly or point in {launch, Path("/tmp")}
+                    or any(under(point, system) for system in system_mounts)
+                    or (point.is_file() and not os.access(point, os.W_OK)),
+                    f"Job has another writable mount: {point}")
         readonly = [read_only(Path(path), mount_info) for path in request["readonly_mounts"]]
         checked_tree(launch, [launch], readonly, uid)
         write_dir(runtime, missing_ok=True)
@@ -597,7 +703,7 @@ def main(request):
     env["GIT_OPTIONAL_LOCKS"] = "0"
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["GIT_CONFIG_GLOBAL"] = "/dev/null"
-    current = hashes(code, request["files"], mount_info, env, shared_path)
+    current = hashes(code, request["files"], mount_info, env, shared_path, request.get("optional_files", ()))
     if mode == "hashes":
         print(json.dumps(current))
         return
@@ -610,8 +716,11 @@ def main(request):
     else:
         command = ["/bin/bash", "--noprofile", "--norc", str(script), *request["argv"][1:]]
     if mode == "help":
-        os.chdir(code)
-        os.execve(command[0], [*command, "--help"], env)
+        from filesystem_guard import isolated_command
+
+        env["TMPDIR"] = "/tmp"
+        command = isolated_command([], True, code, [*command, "--help"])
+        os.execve(command[0], command, env)
 
     require(mode in {"plan", "pipeline"}, "unknown guard operation")
     environments = {

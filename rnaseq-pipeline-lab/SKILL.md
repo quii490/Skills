@@ -32,7 +32,7 @@ python3 "$ADAPTER" plan run "${rna_args[@]}"
 python3 "$ADAPTER" run --confirm "$PLAN_ID" run "${rna_args[@]}"
 ```
 
-默认 work 为 `$RESULT_DIR/_automation/work`。上游 wrapper 还会写计划中列出的本人 Nextflow 临时目录。只有用户同意继续使用原项目时才以 `plan --use-existing run ... --resume` 计划续跑。`--dry-run` 仍可生成模板和预检文件，也需要先计划。只做比对可选 `--align-only`，位点模式用 `--run-te-locus true`。
+默认 work 为 `$RESULT_DIR/_automation/work`。正式上游运行还会写计划列出的本人 Nextflow 目录。`--dry-run` 使用任务私有的临时空间，仍可在项目里生成模板和预检文件。续跑使用 `plan --use-existing run ... --resume`，展示 `write_scope`、`existing_artifacts` 和 `cleanup_scope` 后取得用户确认。只做比对可选 `--align-only`，位点模式用 `--run-te-locus true`。
 
 ```bash
 down_args=(--results "$RESULT_DIR" --species "$SPECIES" --strand "$STRAND")
@@ -41,7 +41,7 @@ python3 "$ADAPTER" plan --use-existing downstream "${down_args[@]}"
 python3 "$ADAPTER" run --use-existing --confirm "$PLAN_ID" downstream "${down_args[@]}"
 ```
 
-下游使用当前 Conda 环境的原生 R 入口。可用 `--threads`、`--only-tools`、`--skip-tools`、`--run-te-locus true` 或 `--run-telescope-locus-de true`。如需 `--no-resume-modules`，说明受影响模块和输出后单独确认。已获准的共享 MSigDB、基因注释缓存只读复制到项目内，下载默认关闭。
+下游使用当前 Conda 环境的原生 R 入口。可用 `--threads`、`--only-tools`、`--skip-tools`、`--run-te-locus true` 或 `--run-telescope-locus-de true`。如需 `--no-resume-modules`，说明受影响模块和输出后单独确认。已获准的共享 MSigDB、基因注释缓存只读复制到项目内，已有个人 R 缓存也以只读方式供任务访问。新增缓存写入项目。
 
 ## 进度和验收
 

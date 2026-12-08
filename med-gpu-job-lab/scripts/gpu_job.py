@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import sys
 
@@ -21,6 +21,13 @@ def get_identity(cluster):
     response = cluster.remote({"mode": "identity"}, capture=True)
     if response.returncode:
         raise LabError(response.stderr.strip() or "cannot verify the workload UID/GID")
+    return json.loads(response.stdout)
+
+
+def get_project(cluster, launch):
+    response = cluster.remote({"mode": "job-project", "output": launch}, capture=True)
+    if response.returncode:
+        raise LabError(response.stderr.strip() or "cannot verify the existing Job project")
     return json.loads(response.stdout)
 
 
@@ -48,23 +55,28 @@ def manifest(args, cfg, identity):
     if args.cpu < 1 or args.memory_gi < 1 or args.gpu < 0:
         raise LabError("CPU and memory must be positive and GPU count nonnegative")
     launch = owned_path(args.workdir, cfg["LAB_HOME"], "--workdir")
-    volumes = [{"name": "tmp", "emptyDir": {}}]
-    mounts = [{"name": "tmp", "mountPath": "/tmp"}]
+    subpath = PurePosixPath(launch).relative_to(cfg["LAB_HOME"]).as_posix()
+    volumes = [
+        {"name": "tmp", "emptyDir": {}},
+        {"name": "project", "persistentVolumeClaim": {"claimName": cfg["LAB_GPU_HOME_PVC"], "readOnly": False}},
+    ]
+    mounts = [
+        {"name": "tmp", "mountPath": "/tmp"},
+        {"name": "project", "mountPath": launch, "subPath": subpath, "readOnly": False},
+    ]
     readonly_mounts = []
-    for key, name, path, read_only in (
-        ("LAB_GPU_HOME_PVC", "home", cfg["LAB_HOME"], False),
-        ("LAB_GPU_SHARED_PVC", "lab-share", cfg["LAB_CODE_ROOT"], True),
-        ("LAB_GPU_INPUT_PVC", "lab-input", "/mnt/data1/lanPublic/input", True),
+    for key, name, path in (
+        ("LAB_GPU_SHARED_PVC", "lab-share", cfg["LAB_CODE_ROOT"]),
+        ("LAB_GPU_INPUT_PVC", "lab-input", "/mnt/data1/lanPublic/input"),
     ):
         claim = cfg[key]
         if claim:
             if any(path == mount["mountPath"] or path.startswith(mount["mountPath"] + "/")
                    or mount["mountPath"].startswith(path + "/") for mount in mounts):
                 raise LabError("GPU storage mounts must not overlap")
-            volumes.append({"name": name, "persistentVolumeClaim": {"claimName": claim, "readOnly": read_only}})
-            mounts.append({"name": name, "mountPath": path, "readOnly": read_only})
-            if read_only:
-                readonly_mounts.append(path)
+            volumes.append({"name": name, "persistentVolumeClaim": {"claimName": claim, "readOnly": True}})
+            mounts.append({"name": name, "mountPath": path, "readOnly": True})
+            readonly_mounts.append(path)
 
     request = dict(identity, mode="gpu", cfg=cfg, launch=launch, name=args.name,
                    readonly_mounts=readonly_mounts, script=args.script)
@@ -149,6 +161,8 @@ def main():
         action.add_argument("--name", required=True)
         action.add_argument("--image", required=True)
         action.add_argument("--workdir", required=True)
+        action.add_argument("--use-existing", action="store_true",
+                            help="include an existing project's contents in the reviewed write scope")
         action.add_argument("--script", required=True, help="command with no credentials")
         action.add_argument("--cpu", type=int, default=8)
         action.add_argument("--memory-gi", type=int, default=32)
@@ -175,17 +189,24 @@ def main():
         print("GPU_ENV_READY")
         return
 
+    launch = owned_path(args.workdir, cfg["LAB_HOME"], "--workdir")
     obj = manifest(args, cfg, identity)
+    project = get_project(cluster, launch)
+    if project["entries"] and not args.use_existing:
+        raise LabError("Job project contains existing files; inspect it and plan with --use-existing")
     data = json.dumps(obj)
     render = cluster.api_json("create", "--dry-run=server", "-f", "-", "-o", "json", data=data,
                               purpose="validate the Job through server dry-run")
     verify_admission(obj, render)
-    proof = hashlib.sha256(json.dumps({"context": cluster.base[1], "job": obj}, sort_keys=True).encode()).hexdigest()
+    proof = hashlib.sha256(json.dumps({"context": cluster.base[1], "job": obj, "project": project},
+                                     sort_keys=True).encode()).hexdigest()
     if args.cmd == "plan":
         print(json.dumps({"plan_id": proof, "job": args.name, "namespace": cfg["LAB_NAMESPACE"],
-                          "uid": identity["uid"], "workdir": args.workdir, "script": args.script,
+                          "uid": identity["uid"], "workdir": launch, "script": args.script,
                           "image": args.image, "cpu": args.cpu, "memory_gi": args.memory_gi, "gpu": args.gpu,
-                          "private_runtime": str(Path(args.workdir) / "_automation/skills/jobs" / args.name)},
+                          "writable": [launch, "Job-private /tmp"],
+                          "project_entries": project["entries"],
+                          "private_runtime": str(Path(launch) / "_automation/skills/jobs" / args.name)},
                          indent=2))
         return
     if args.confirm != proof:

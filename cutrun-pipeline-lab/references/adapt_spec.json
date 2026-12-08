@@ -13,6 +13,12 @@
     "tools/cutrun_cli/cutrun_status.py",
     "tools/cutrun_cli/cutrun_report.py"
   ],
+  "optional_files": [
+    "tools/cutrun",
+    "tools/cutrun_cli/cutrun_project.py",
+    "tools/cutrun_cli/cutrun_configured_analysis.py",
+    "tools/cutrun_cli/cutrun_ranked_pathways.R"
+  ],
   "entrypoints": {
     "run": [
       "pipelines/chipseq_auto_nf/run_auto_chipseq.sh"
@@ -86,6 +92,12 @@
     ],
     "skip_bw_cor": [
       "--skip-bw-cor"
+    ],
+    "analysis_profile": [
+      "--analysis-profile"
+    ],
+    "modules": [
+      "--modules"
     ]
   },
   "booleans": [
@@ -153,6 +165,8 @@
         "species"
       ],
       "optional": [
+        "analysis_profile",
+        "modules",
         "threads",
         "peak_jobs",
         "tier",

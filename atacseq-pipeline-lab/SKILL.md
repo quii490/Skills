@@ -33,7 +33,7 @@ python3 "$ADAPTER" plan init "${atac_args[@]}"
 python3 "$ADAPTER" run --confirm "$PLAN_ID" init "${atac_args[@]}"
 ```
 
-核对 `_automation/inputs/samplesheet.csv` 的 condition、replicate 及 `contrasts.csv` 的 case/control 后，用 `plan --use-existing run` 计划上游。根据用户要求选 `--preset quick|standard|full`、`--run-nuc-phasing true|false` 和资源。只跑下游时用 `plan --use-existing downstream`，选择 `--levels peak|bin|both`。只有确认有可复用会话时才选 `--resume`。
+核对 `_automation/inputs/samplesheet.csv` 的 condition、replicate 及 `contrasts.csv` 的 case/control 后，用 `plan --use-existing run` 计划上游。已有设计保留成对文件，缺一份时先补齐。按用户要求选 `--preset quick|standard|full`、`--run-nuc-phasing true|false` 和资源。只跑下游时用 `plan --use-existing downstream`，选择 `--levels peak|bin|both`。只有确认有可复用会话时才选 `--resume`。
 
 用 `progress`、`verify` 和 `report` 核对 refcheck、样本级 QC、报告和所选下游级别的 `downstream.ok`。初始化成功表示设计文件已存在。完整分析还要核对样本 QC、对比实际完成情况及产物路径。
 

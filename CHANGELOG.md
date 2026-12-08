@@ -6,6 +6,8 @@
 - Kept work in the native result layout and recorded progress, terminal status, and artifact evidence per run.
 - Verified current pipeline entrypoints and added support for selected TE locus, reporting, and ATAC parameters.
 - Added project-scoped RNA cache seeding from shared data and preserved non-root SSH support.
+- Enforced read-only mounts outside approved project scopes, verified existing outputs before reuse, and limited Job writes to the selected PVC subdirectory.
+- Added planned CUT&RUN downstream profiles and module selection for the unified pipeline from `39c84aa`.
 
 ## 2026-12-07 Security hardening
 

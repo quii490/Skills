@@ -5,4 +5,5 @@ Full inventory: --verify-index-content rebuilds indexes in scratch to compare co
 Configured comparisons: manifest/peak_comparison.json. Use --peak-comparison-only to replay from peaks and tracks.
 Configured locus atlas: manifest/locus_atlas.json. Use --locus-atlas-only to replay from peaks, BAMs and tracks.
 Configured comparison panels: manifest/comparison_panels.json. Use --comparison-panels-only to publish existing matrices.
+Project: manifest/cutrun_project.json. Select --analysis-profile basic|full or run only --modules NAME,analysis.ID.
 Peak annotation: ChIPseeker by default; set PEAK_ANNOTATOR=chippeakanno for legacy ChIPpeakAnno

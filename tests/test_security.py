@@ -190,7 +190,10 @@ class InstalledSkills(unittest.TestCase):
                 refs = self.skills / f"{skill}-pipeline-lab/references"
                 spec = json.loads((refs / "adapt_spec.json").read_text())
                 snapshot = json.loads((refs / "code_snapshot.json").read_text())
-                self.assertEqual(set(snapshot["files"]), set(spec["files"]))
+                names = set(snapshot["files"])
+                required = set(spec["files"])
+                self.assertLessEqual(required, names)
+                self.assertLessEqual(names, required | set(spec.get("optional_files", [])))
                 for checksum in snapshot["files"].values():
                     self.assertRegex(checksum, r"^[a-f0-9]{64}$")
 
@@ -201,6 +204,18 @@ class InstalledSkills(unittest.TestCase):
         self.rejected(self.adapter("rnaseq", *args, scenario="hashes-down"), "cannot read reviewed files")
         modes = [r["payload"]["mode"] for r in self.records() if "payload" in r]
         self.assertNotIn("pipeline", modes)
+
+    def test_cutrun_configured_modules_are_passed_as_literal_names(self):
+        args = ["plan", "--use-existing", "downstream", "--results", "/home/tester/project",
+                "--species", "hg38", "--analysis-profile", "basic", "--modules"]
+        modules = "peak_comparison,analysis.audit-1"
+        self.result(self.adapter("cutrun", *args, modules))
+        payload = self.records()[-1]["payload"]
+        self.assertEqual(payload["options"]["modules"], modules)
+        self.assertEqual(payload["argv"][-4:], ["--analysis-profile", "basic", "--modules", modules])
+        before = self.records()
+        self.rejected(self.adapter("cutrun", *args, "analysis.audit/other"), "distinct supported names")
+        self.assertEqual(self.records(), before)
 
     def gpu_fixture(self):
         self.append_config("LAB_GPU_HOME_PVC=home-tester")
@@ -222,6 +237,10 @@ class InstalledSkills(unittest.TestCase):
         self.assertEqual(lab_runtime.pod_identity(spec, "analysis"), (1201, 1201))
         self.assertFalse(spec["automountServiceAccountToken"])
         self.assertTrue(spec["containers"][0]["securityContext"]["readOnlyRootFilesystem"])
+        project_mount = spec["containers"][0]["volumeMounts"][1]
+        self.assertEqual(project_mount["mountPath"], "/home/tester/lab-work/project")
+        self.assertEqual(project_mount["subPath"], "lab-work/project")
+        self.assertNotIn("/home/tester", [mount["mountPath"] for mount in spec["containers"][0]["volumeMounts"]])
         self.assertTrue(spec["volumes"][2]["persistentVolumeClaim"]["readOnly"])
         self.assertNotIn("password", json.dumps(job).lower())
 
@@ -247,6 +266,19 @@ class InstalledSkills(unittest.TestCase):
         self.assertEqual(len(creates), 2)
         self.assertTrue(all("--dry-run=server" in call for call in creates))
 
+    def test_gpu_stops_before_submit_if_admission_broadens_write_scope(self):
+        self.rejected(self.gpu("submit", "--confirm", "a" * 64, *self.gpu_fixture(),
+                               scenario="mutated-job-home"), "admission changed the Job's volume mounts")
+        creates = [row["command"] for row in self.records() if row.get("command", [None])[0] == "create"]
+        self.assertEqual(len(creates), 1)
+        self.assertIn("--dry-run=server", creates[0])
+
+    def test_gpu_requires_reuse_approval_for_nonempty_project(self):
+        args = self.gpu_fixture()
+        self.rejected(self.gpu("plan", *args, scenario="gpu-existing"), "plan with --use-existing")
+        self.assertFalse(any("job" in row for row in self.records()))
+        plan = json.loads(self.result(self.gpu("plan", *args, "--use-existing", scenario="gpu-existing")))
+        self.assertTrue(plan["project_entries"])
 
 class LocalGuards(unittest.TestCase):
     def setUp(self):
@@ -315,7 +347,8 @@ class LocalGuards(unittest.TestCase):
         request = {"cfg": cfg, "mode": "check", "uid": self.uid, "gid": os.getgid()}
         umask = os.umask(0o077)
         try:
-            with mock.patch.multiple(remote_guard, verify_identity=mock.DEFAULT, mount_table=mock.DEFAULT,
+            with mock.patch.multiple(remote_guard, verify_identity=mock.DEFAULT, verify_isolation=mock.DEFAULT,
+                                     mount_table=mock.DEFAULT,
                                      write_directory=mock.DEFAULT), mock.patch.object(
                                          remote_guard, "read_only", side_effect=lambda path, mounts: path.resolve(strict=True)):
                 with redirect_stdout(StringIO()) as output:
@@ -361,9 +394,11 @@ class LocalGuards(unittest.TestCase):
             "options": {"species": "hg38"}, "target": {"pod": "fixture"}, "use_existing": False,
             "reads": [[str(reads), "fastq"]],
         }
-        with mock.patch.multiple(remote_guard, verify_identity=mock.DEFAULT, mount_table=mock.DEFAULT,
+        with mock.patch.multiple(remote_guard, verify_identity=mock.DEFAULT, verify_isolation=mock.DEFAULT,
+                                 mount_table=mock.DEFAULT,
                                  hashes=mock.DEFAULT), mock.patch.object(
-                                     remote_guard, "read_only", side_effect=lambda path, mounts: path):
+                                     remote_guard, "read_only", side_effect=lambda path, mounts: path), mock.patch(
+                                         "filesystem_guard.isolated_command", side_effect=lambda *args: args[-1]):
             with mock.patch.object(remote_guard.hashes, "return_value", proof):
                 umask = os.umask(0o077)
                 try:
@@ -393,6 +428,17 @@ class LocalGuards(unittest.TestCase):
                                      "fixture\n")
                     with self.assertRaisesRegex(ValueError, "project already exists"):
                         remote_guard.main(request)
+                    existing = dict(request, use_existing=True)
+                    report = output / "results" / "old.tsv"
+                    report.parent.mkdir()
+                    report.write_text("old\n")
+                    with redirect_stdout(StringIO()) as output_stream:
+                        remote_guard.main(existing)
+                    reusing = json.loads(output_stream.getvalue())
+                    self.assertIn(str(report.parent), [row["path"] for row in reusing["write_scope"][0]["entries"]])
+                    report.write_text("new\n")
+                    with self.assertRaisesRegex(ValueError, "plan changed"):
+                        remote_guard.main(dict(existing, mode="pipeline", confirm=reusing["plan_id"]))
                 finally:
                     os.umask(umask)
 

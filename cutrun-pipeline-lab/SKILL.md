@@ -35,7 +35,7 @@ python3 "$ADAPTER" run --confirm "$PLAN_ID" init "${cut_args[@]}"
 
 核对 `_automation/inputs/manifest.csv` 中的 IgG、group 和 replicate。用 `plan --use-existing preview` 后获得授权再启动 Nextflow 预览。正式运行另做 `plan --use-existing run`，可用 `--tier small|standard|full` 及 `--profile`。仅在已存在可续跑会话且用户明确要求时加 `--resume`。无对照的分析要经用户选择 `--allow-no-control true`。参考包默认依据物种或项目既有记录，用户可以指定共享参考目录下的 `--reference-bundle`。
 
-对既有结果用 `plan --use-existing downstream --results "$RESULT_DIR" --species "$SPECIES"`，可按场景选 `--peaks-tracks-only`。仅重新生成报告时，用 `render-report` 代替 `downstream`。指定项目清单的 comparison panels、peak comparison、locus atlas 需要核对清单引用和输出路径，目前未映射为可执行角色。
+对既有结果用 `plan --use-existing downstream --results "$RESULT_DIR" --species "$SPECIES"`，可按场景选 `--peaks-tracks-only`。当前上游版本支持 `--analysis-profile basic|full` 和 `--modules peak_comparison,analysis.ID`，计划会列出实际采用的配置和模块。检查 `manifest/cutrun_project.json` 里的输入、模块及输出范围，再请用户确认。单独重新生成报告用 `render-report`。
 
 用 `progress`、`verify` 和 `report` 核对 `09_downstream/module_status_latest.tsv`、`module_status_summary.json` 及 `run_report.html`。区分跳过、必要模块失败和可选模块失败。
 

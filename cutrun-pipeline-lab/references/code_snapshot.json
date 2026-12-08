@@ -1,8 +1,10 @@
 {
   "capabilities": {
     "downstream": [
+      "--analysis-profile",
       "--comparison-panels-only",
       "--locus-atlas-only",
+      "--modules",
       "--no-resume",
       "--offline-max-mib",
       "--peak-comparison-only",
@@ -24,6 +26,7 @@
     "run": [
       "--allo-command",
       "--allow-no-control",
+      "--analysis-profile",
       "--assay",
       "--background",
       "--broad-cutoff",
@@ -97,14 +100,18 @@
     "pipelines/chipseq_auto_nf/bin/prepare_manifest_fastq.py": "19514839d1d10fd217ca2b6ce4eb367d772450cbcd404d526fd3b0af67ccd799",
     "pipelines/chipseq_auto_nf/main.nf": "ad594bf69e4011bcc7822d40d8c827b2ebe469dbaf768f451b99cb43d9763836",
     "pipelines/chipseq_auto_nf/nextflow.config": "6c2f833088e8f2c643e299238e8302a52fb7c024a7fe7febf802184f31fdd0d8",
-    "pipelines/chipseq_auto_nf/run_auto_chipseq.sh": "8b6ea63282ff52c17f55dd30c43ed423570dfaba1bbfba341a579c7a9135161c",
-    "pipelines/chipseq_auto_nf/run_downstream.sh": "a807d08ea8dea10b4679f9b519e4b6cfd01ffa9efdcac1932040805ca462656e",
-    "pipelines/chipseq_auto_nf/run_pipeline.sh": "99772c6abe555ed7bcdbf5f2b577cfd95475fec0d6a23e3da2fc04011a9b04f8",
-    "tools/cutrun_cli/cutrun_module_cache.py": "4e3038215e88d5856f039b780a72bd9b2d147384ccf42022141d8f05ddfa9d1f",
-    "tools/cutrun_cli/cutrun_report.py": "8e0330075d247b13c6708b3b88d4d1c8c69b930c77dbd02500b2b130c072f24e",
+    "pipelines/chipseq_auto_nf/run_auto_chipseq.sh": "7796ff113448b163aebd92b069d3a46dae0e68874e88698a07292f994110a5a6",
+    "pipelines/chipseq_auto_nf/run_downstream.sh": "d60ba638bc6fcc7d22a024a542c92bdddbe1d3c83e6e2a5b92cc91a8192162ef",
+    "pipelines/chipseq_auto_nf/run_pipeline.sh": "1d6336c5e82334486f06023d816ee4af311267bc80a6194e0dceed9da14416b2",
+    "tools/cutrun": "370d5a9e64fce76f8f4df7e3f6bd215fb2b50f522f7069fe30fa40b75942731f",
+    "tools/cutrun_cli/cutrun_configured_analysis.py": "234dafc4912ce088779557e5a1eeeaa2186642abb78401df248a4f18bbcdd49e",
+    "tools/cutrun_cli/cutrun_module_cache.py": "7bf0f9e4e317b027c13901305cb6b65c0a8b914243d4e6220dfd59ecbc15a0fc",
+    "tools/cutrun_cli/cutrun_project.py": "be9727cd1507ee4517291fcbf40fbcd979c1b6c45a8a214b15a5470f1db9a735",
+    "tools/cutrun_cli/cutrun_ranked_pathways.R": "5dd14998a7154ac7e1406ddb8b201ad37b79b48b08258f34678e2251a9682fae",
+    "tools/cutrun_cli/cutrun_report.py": "1c9105152a6cba1b24c68cbcf599a3f270ff7afc13783f188f5b365e471f63ca",
     "tools/cutrun_cli/cutrun_run_guard.py": "debbe5a762fa99592c9eb15a49be28e21b2211dd4d80b25bc154193c326da691",
     "tools/cutrun_cli/cutrun_status.py": "5dac6f1f1a51d9b8cce31779240f1f2611975782dc71fd02df6819de624b3d96"
   },
-  "git_head": "cc753440c7ceee133a89b5d8ecaf45dad47bb4d2",
+  "git_head": "39c84aad6c11256227e3ec1d321cc03eaeda0777",
   "pipeline": "cutrun"
 }

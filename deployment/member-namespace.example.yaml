@@ -79,7 +79,7 @@ spec:
         object.spec.volumes.all(v,
           (v.name == 'tmp' && has(v.emptyDir)) ||
           (has(v.persistentVolumeClaim) && (
-            (v.name == 'home' && v.persistentVolumeClaim.claimName == 'example-home') ||
+            (v.name == 'project' && v.persistentVolumeClaim.claimName == 'example-home') ||
             (v.name == 'lab-share' && v.persistentVolumeClaim.claimName == 'example-library' &&
               has(v.persistentVolumeClaim.readOnly) && v.persistentVolumeClaim.readOnly) ||
             (v.name == 'lab-input' && v.persistentVolumeClaim.claimName == 'example-input' &&
@@ -97,15 +97,20 @@ spec:
           (!has(c.env) || c.env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef))) &&
           (!has(c.volumeDevices) || size(c.volumeDevices) == 0) &&
           (!has(c.volumeMounts) || c.volumeMounts.all(m,
-            (!has(m.subPath) || m.subPath == '') &&
             (!has(m.subPathExpr) || m.subPathExpr == '') &&
-            ((m.name == 'tmp' && m.mountPath == '/tmp') ||
-             (m.name == 'home' && m.mountPath == '/home/lab-example') ||
-             (m.name == 'lab-share' && m.mountPath == '/home/machicheng' &&
-               has(m.readOnly) && m.readOnly) ||
-             (m.name == 'lab-input' && m.mountPath == '/mnt/data1/lanPublic/input' &&
-               has(m.readOnly) && m.readOnly)))))
-      message: "Use approved images and fixed mount paths, with no application access to Secrets."
+            (!has(m.mountPropagation) || m.mountPropagation == 'None') &&
+            ((m.name == 'project' &&
+              has(m.subPath) &&
+              m.subPath.matches('^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$') &&
+              !m.subPath.matches('(^|/)[.]{1,2}(/|$)') &&
+              m.mountPath == '/home/lab-example/' + m.subPath) ||
+             ((!has(m.subPath) || m.subPath == '') &&
+              ((m.name == 'tmp' && m.mountPath == '/tmp') ||
+               (m.name == 'lab-share' && m.mountPath == '/home/machicheng' &&
+                 has(m.readOnly) && m.readOnly) ||
+               (m.name == 'lab-input' && m.mountPath == '/mnt/data1/lanPublic/input' &&
+                 has(m.readOnly) && m.readOnly)))))))
+      message: "Use approved mounts and mount only a selected subdirectory of the personal PVC."
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

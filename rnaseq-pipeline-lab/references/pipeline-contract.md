@@ -31,4 +31,4 @@ downstream `rnaseq-downstream/run_downstream.R`.
 - Default thresholds: padj 0.05, |lfc| 0.58, baseMean 5 (C174 used 10); `deg_summary.csv` records actual values.
 - `--resume` = upstream Nextflow; `--no-resume-modules` = downstream modules.
 
-The RNA upstream plan also lists the native Nextflow directories under `/tmp/<account>/nextflow`. The direct R downstream entrypoint uses the approved project's caches. Existing upstream revisions that can write through a legacy MSigDB fallback require the project-cache switch or a read-only fallback.
+The RNA upstream plan lists the native Nextflow directories under `/tmp/<account>/nextflow` for normal runs and uses a private temporary mount for dry runs. The direct R downstream entrypoint writes to the approved project's caches. The task can read the legacy MSigDB fallback through its read-only mount.

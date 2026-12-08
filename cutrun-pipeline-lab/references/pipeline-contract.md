@@ -12,6 +12,11 @@
 `pipelines/chipseq_auto_nf/run_auto_chipseq.sh` → `run_pipeline.sh` → `main.nf`;
 downstream `run_downstream.sh` writes `<results>/09_downstream/`.
 
+Current releases resolve downstream profiles and configured modules from
+`manifest/cutrun_project.json`. Check the resolved `downstream_selection` in the
+Skill's plan before launch. Supported explicit module selections include
+`peak_comparison`, `locus_atlas`, `comparison_panels` and `analysis.<id>`.
+
 ## Inputs
 
 - FASTQ: `<sample>_R1/_R2.fastq.gz`

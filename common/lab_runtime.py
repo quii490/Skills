@@ -276,11 +276,17 @@ class Cluster:
                capture: bool = False) -> subprocess.CompletedProcess:
         identity = self.select(pod)
         source = REMOTE_GUARD.read_text()
-        if request["mode"] in {"plan", "pipeline", "inspect"}:
-            driver = REMOTE_GUARD.with_name("project_runtime.py").read_text()
+        modules = []
+        if request["mode"] in {"plan", "pipeline", "inspect", "job-project"}:
+            modules.append("project_runtime")
+        if request["mode"] in {"plan", "pipeline", "help", "check"} or request.get("project"):
+            modules.append("filesystem_guard")
+        for name in modules:
+            driver = REMOTE_GUARD.with_name(f"{name}.py").read_text()
             source = ("import types, sys\n"
-                      "module = sys.modules['project_runtime'] = types.ModuleType('project_runtime')\n"
-                      f"exec(compile({driver!r}, 'project_runtime.py', 'exec'), module.__dict__)\n"
+                      f"module = sys.modules[{name!r}] = types.ModuleType({name!r})\n"
+                      f"module._launcher_source = {driver!r}\n"
+                      f"exec(compile(module._launcher_source, {name!r}, 'exec'), module.__dict__)\n"
                       + source)
         request = dict(request, target={
             "context": self.base[1], "pod": self.pod, "pod_uid": self.pod_uid,
@@ -343,7 +349,7 @@ def main() -> int:
         raise LabError("obtain and approve the current shell plan before execution")
     request = {"mode": "shell", "script": args.script, "project": project, "plan": plan,
                "confirm": getattr(args, "confirm", None)}
-    return cluster.remote(request, pod=args.pod, stdin=sys.stdin.read() if args.stdin else None).returncode
+    return cluster.remote(request, pod=args.pod, stdin=sys.stdin.read(65537) if args.stdin else None).returncode
 
 
 if __name__ == "__main__":

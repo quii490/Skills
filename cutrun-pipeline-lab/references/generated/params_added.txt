@@ -1,9 +1,11 @@
+--analysis-profile
 --comparison-panels-only
 --group-contrast-file
 --legacy-reference
 --locus-atlas-only
 --macs-se-extsize
 --macs-se-nomodel
+--modules
 --offline-max-mib
 --peak-comparison-only
 --peaks-tracks-only

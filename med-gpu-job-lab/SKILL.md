@@ -13,10 +13,10 @@ GPU="$SKROOT/med-gpu-job-lab/scripts/gpu_job.py"
 python3 "$GPU" check
 ```
 
-把 `JOB_IMAGE` 设置为管理员批准的 `base.med.thu/…@sha256:…`。以已存在的个人项目目录作为 `--workdir`，由用户指定并确认。先用 `plan` 完成服务器 dry-run。列出工作目录、运行命令、资源、存储和预计写入，经用户确认后提交同一计划。
+把 `JOB_IMAGE` 设置为管理员批准的 `base.med.thu/…@sha256:…`。让用户指定已存在的个人项目目录作为 `--workdir`。Job 只把个人卷中的这个子目录挂为可写，另有本次 Job 的临时卷。先用 `plan` 完成服务器 dry-run。向用户展示命令、资源、存储、已有内容及具体写入或覆盖范围，再提交经确认的同一计划。
 
 ```bash
-job_args=(--name lab-train --image "$JOB_IMAGE" --workdir "$PROJECT_DIR"
+job_args=(--name lab-train --image "$JOB_IMAGE" --workdir "$PROJECT_DIR" --use-existing
           --script 'python3 train.py' --cpu 8 --memory-gi 32 --gpu 1)
 python3 "$GPU" plan "${job_args[@]}"
 # 用户同意计划后，填写返回的完整 plan_id。
@@ -24,6 +24,7 @@ python3 "$GPU" submit --confirm "$PLAN_ID" "${job_args[@]}"
 ```
 
 纯 CPU 工作设 `--gpu 0`。命令和参数会写入 Job 模板，避免凭据或令牌进入其中。向管理员确认资源配额、镜像和节点调度。不要再用旧版 privileged Helm Chart 或生成带密码的 values 文件。
+目录已有脚本、数据或结果时，核对当前内容并显式用 `--use-existing`。空目录可省略该选项。
 
 ```bash
 kubectl get jobs -n "$LAB_NAMESPACE"
